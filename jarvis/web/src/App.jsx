@@ -40,16 +40,28 @@ export default function App() {
     setEvents((old) => [...old, { kind: 'user', text: current }]);
     setBusy(true);
     try {
-      const response = await fetch(`${API_BASE}/api/command`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: current })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Request failed');
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+      let response;
+      let data;
+      try {
+        response = await fetch(`${API_BASE}/api/command`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command: current }),
+          signal: controller.signal
+        });
+        data = await response.json();
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+      if (!response.ok) throw new Error(data?.error || 'Request failed');
       setEvents((old) => [...old, { kind: 'assistant', text: `${data.plan.goal}\n\nপরিকল্পনা:\n${data.plan.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\nফলাফল: ${data.result.message}` }]);
     } catch (error) {
-      setEvents((old) => [...old, { kind: 'assistant', text: `সংযোগ সমস্যা: ${error.message}` }]);
+      const message = error?.name === 'AbortError'
+        ? '৩০ সেকেন্ডেও AI সার্ভার উত্তর দেয়নি। Cloudflare Function বা Gemini API-তে সমস্যা হচ্ছে।'
+        : (error?.message || 'অজানা সংযোগ সমস্যা');
+      setEvents((old) => [...old, { kind: 'assistant', text: `সংযোগ সমস্যা: ${message}` }]);
     } finally {
       setBusy(false);
     }
