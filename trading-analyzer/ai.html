@@ -162,7 +162,7 @@ async function fetchData(){
  if(!data.length)throw Error('এই সিম্বলের ডেটা খালি');return data;
 }
 function ema(a,p){let k=2/(p+1),v=a[0];for(let i=1;i<a.length;i++)v=a[i]*k+v*(1-k);return v}
-function rsi(a){let gains=0,loss=0;for(let i=a.length-14;i<a.length;i++){let d=a[i]-a[i-1];if(d>0)gains+=d;else loss-=d}if(!loss)return 100;return 100-100/(1+(gains/14)/(loss/14))}
+function rsi(a){let gains=0,loss=0;for(let i=a.length-14;i<a.length;i++){let d=a[i]-a[i-1];if(d>0)gains+=d;else loss-=d}if(!loss)return gains===0?50:100;if(!gains)return 0;return 100-100/(1+(gains/14)/(loss/14))}
 function analyze(a){
  if(a.length<35)throw Error('পর্যাপ্ত candle data নেই');
  const c=a.map(x=>x.close),price=c.at(-1);
