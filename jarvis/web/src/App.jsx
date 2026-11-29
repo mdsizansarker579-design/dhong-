@@ -25,7 +25,12 @@ export default function App() {
     return () => { active = false; window.clearInterval(timer); };
   }, []);
 
-  useEffect(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), [events]);
+  useEffect(() => {
+    const node = bottomRef.current;
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [events]);
 
   async function submit(e) {
     e.preventDefault();
