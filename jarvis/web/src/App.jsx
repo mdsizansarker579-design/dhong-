@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+// Keep API requests on this same Cloudflare Pages origin to avoid cross-origin fetch failures.
+const API_BASE = '';
 
 export default function App() {
   const [command, setCommand] = useState('');
