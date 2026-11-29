@@ -5,9 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#101827" />
     <title>JARVIS — Personal AI</title>
+    <style>
+      *{box-sizing:border-box}
+      html,body{margin:0;min-height:100%;background:#08111f;color:#eaf2ff;font-family:system-ui,-apple-system,"Noto Sans Bengali",sans-serif}
+      #root{min-height:100vh}
+      .boot{min-height:100vh;display:grid;place-items:center;padding:24px;text-align:center}
+      .boot-card{max-width:520px;width:100%;padding:32px 22px;border:1px solid #294866;border-radius:22px;background:#101d30;box-shadow:0 20px 70px #0006}
+      .boot-mark{width:76px;height:76px;margin:0 auto 18px;border:1px solid #4dbbff;border-radius:22px;display:grid;place-items:center;color:#9cddff;font-size:42px;font-weight:800;box-shadow:0 0 35px #168bd544}
+      .boot h1{font-size:23px;letter-spacing:3px;margin:0 0 8px}
+      .boot p{color:#9bb1ca;line-height:1.7;margin:8px 0}
+      .boot-status{display:inline-block;margin-top:16px;padding:8px 14px;border:1px solid #246c55;border-radius:30px;color:#7af0bc;font-size:12px}
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="boot">
+        <section class="boot-card">
+          <div class="boot-mark">J</div>
+          <h1>J.A.R.V.I.S</h1>
+          <p>আপনার ব্যক্তিগত AI সহকারী</p>
+          <p>JARVIS চালু হচ্ছে…</p>
+          <span class="boot-status">ওয়েব পেজ লোড হয়েছে</span>
+        </section>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
