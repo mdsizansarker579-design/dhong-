@@ -161,6 +161,29 @@ async function fetchData(){
  const q=res.indicators.quote[0];const data=res.timestamp.map((t,i)=>({time:t*1000,open:q.open[i],high:q.high[i],low:q.low[i],close:q.close[i]})).filter(x=>Number.isFinite(x.close)&&Number.isFinite(x.high)&&Number.isFinite(x.low));
  if(!data.length)throw Error('এই সিম্বলের ডেটা খালি');return data;
 }
+async function fetchQuote(){
+ const type=$('type').value,sym=$('symbol').value;
+ if(type==='crypto'){
+  const path='/api/v3/ticker/price?symbol='+encodeURIComponent(sym);
+  let lastError;
+  for(const host of ['https://api.binance.com','https://api1.binance.com','https://api2.binance.com','https://api3.binance.com']){
+   try{
+    const r=await fetchTimed(host+path,5000);if(!r.ok)throw Error('HTTP '+r.status);
+    const j=await r.json(),price=Number(j.price);
+    if(!Number.isFinite(price)||price<=0)throw Error('Invalid live price');
+    return {price,receivedAt:Date.now(),source:'Binance ticker'};
+   }catch(e){lastError=e}
+  }
+  throw Error('Binance live quote unavailable: '+(lastError?.message||'network error'));
+ }
+ const pair=sym.replace('=X','');
+ const r=await fetchTimed('https://biquote.io/api/'+encodeURIComponent(pair)+'?allowStale=false',7000);
+ if(!r.ok)throw Error('Live quote HTTP '+r.status+' (market closed বা quote stale হতে পারে)');
+ const j=await r.json(),price=Number(j.mid);
+ if(!Number.isFinite(price)||price<=0)throw Error('Live quote পাওয়া যায়নি');
+ if(j.stale===true||j.marketState==='closed')throw Error('Market quote stale/closed; নতুন Paper Trade খোলা হবে না');
+ return {price,receivedAt:Date.now(),source:'biquote live tick'};
+}
 function ema(a,p){let k=2/(p+1),v=a[0];for(let i=1;i<a.length;i++)v=a[i]*k+v*(1-k);return v}
 function rsi(a){let gains=0,loss=0;for(let i=a.length-14;i<a.length;i++){let d=a[i]-a[i-1];if(d>0)gains+=d;else loss-=d}if(!loss)return gains===0?50:100;if(!gains)return 0;return 100-100/(1+(gains/14)/(loss/14))}
 function analyze(a){
@@ -231,31 +254,38 @@ function stats(current){
  save('ait_account',account);save('ait_positions',positions);save('ait_position',position);renderSignalHistory();
 }
 function closePos(price,why){if(!position)return;let pnl=(position.side==='BUY'?price-position.entry:position.entry-price)*position.units;account.balance+=pnl+(position.fundsReserved?(position.riskCash||0):0);account.trades.push({...position,exit:price,pnl,why,time:Date.now(),riskCash:position.riskCash||0});delete positions[activePositionKey()];position=null;save('ait_positions',positions);stats()}
-function paper(d){
+function paper(d,quote){
  const market=$('type').value,symbol=$('symbol').value,tf=$('tf').value;
  if(position){
   let exitPrice=null,reason='';
-  // Use completed candle High/Low after the entry candle; if both levels are hit, assume the adverse SL first.
-  if(Number(d.time)>Number(position.openCandleTime||position.opened)){
+  if(quote&&Number.isFinite(quote.price)&&quote.receivedAt>Number(position.opened)){
+   position.lastPrice=quote.price;
+   const slHit=position.side==='BUY'?quote.price<=position.sl:quote.price>=position.sl;
+   const tpHit=position.side==='BUY'?quote.price>=position.tp:quote.price<=position.tp;
+   if(slHit){exitPrice=quote.price;reason='Stop Loss';}
+   else if(tpHit){exitPrice=quote.price;reason='Take Profit';}
+  }else if(Number(d.time)>Number(position.openCandleTime||position.opened)){
    const slHit=position.side==='BUY'?Number(d.low)<=position.sl:Number(d.high)>=position.sl;
    const tpHit=position.side==='BUY'?Number(d.high)>=position.tp:Number(d.low)<=position.tp;
-   if(slHit){exitPrice=position.sl;reason='Stop Loss';}
-   else if(tpHit){exitPrice=position.tp;reason='Take Profit';}
+   if(slHit){exitPrice=position.sl;reason='Stop Loss (candle)';}
+   else if(tpHit){exitPrice=position.tp;reason='Take Profit (candle)';}
   }
   if(exitPrice!==null){closePos(exitPrice,reason);return 'ট্রেড বন্ধ হয়েছে: '+reason;}
-  return 'এই মার্কেটে একটি Paper Trade খোলা আছে';
+  return quote?'লাইভ quote দিয়ে Open Position পর্যবেক্ষণ চলছে':'লাইভ quote পাওয়া যায়নি; candle-based exit অপেক্ষায়';
  }
  if(!autoTrade)return 'Auto Paper Trade OFF — বাটন ON করো';
  if(d.sig==='WAIT')return 'WAIT সংকেত — নতুন ট্রেড খোলা হয়নি';
- if(!Number.isFinite(d.price)||!Number.isFinite(d.sl)||!Number.isFinite(d.tp))return 'Entry / SL / TP সঠিক নয় — ট্রেড খোলা হয়নি';
+ if(!quote||!Number.isFinite(quote.price))return 'Live quote নেই — নিরাপত্তার জন্য নতুন Paper Trade খোলা হয়নি';
+ const entry=quote.price,sl=d.sl,tp=d.tp;
+ if(!Number.isFinite(entry)||!Number.isFinite(sl)||!Number.isFinite(tp)||(d.sig==='BUY'&&!(sl<entry&&tp>entry))||(d.sig==='SELL'&&!(sl>entry&&tp<entry)))return 'লাইভ দাম সিগন্যালের Entry/SL/TP সীমা পেরিয়েছে — নতুন ট্রেড বাদ';
  const riskPct=Math.min(5,Math.max(.1,Number($('risk').value)||1));
- const riskCash=account.balance*riskPct/100,dist=Math.abs(d.price-d.sl),units=dist>0?riskCash/dist:0;
+ const riskCash=account.balance*riskPct/100,dist=Math.abs(entry-sl),units=dist>0?riskCash/dist:0;
  if(!(units>0&&Number.isFinite(units)))return 'Risk হিসাব করা যায়নি — ট্রেড খোলা হয়নি';
  if(account.balance<riskCash)return 'পর্যাপ্ত Available Balance নেই — ট্রেড খোলা হয়নি';
  account.balance-=riskCash;
- position={type:market,symbol,tf,side:d.sig,entry:d.price,sl:d.sl,tp:d.tp,units,riskCash,fundsReserved:true,opened:Date.now(),openCandleTime:d.time};
- positions[activePositionKey()]=position;save('ait_positions',positions);stats(d);
- return 'Paper Trade OPEN: '+d.sig+' · '+symbol;
+ position={type:market,symbol,tf,side:d.sig,entry,sl,tp,units,riskCash,fundsReserved:true,opened:Date.now(),openCandleTime:d.time,lastPrice:entry};
+ positions[activePositionKey()]=position;save('ait_positions',positions);stats({price:entry});
+ return 'Paper Trade OPEN: '+d.sig+' · '+symbol+' · live quote';
 }
 async function run(){
  if(isScanning)return;
@@ -264,9 +294,10 @@ async function run(){
   syncActivePosition();
   const a=await fetchData();
   candles=a;last=analyze(a);render(last);recordSignal(last);
-  const tradeMessage=paper(last);stats(last);
+  let quote=null,quoteError='';try{quote=await fetchQuote()}catch(qe){quoteError=qe.message}
+  const tradeMessage=paper(last,quote);stats(quote||last);
   const liveBadge=document.querySelector('.live');if(liveBadge)liveBadge.textContent='🟢 DATA CONNECTED';
-  $('status').textContent='ডেটা আপডেট: '+new Date().toLocaleTimeString()+' · '+a.length+' completed candles · '+tradeMessage;
+  $('status').textContent='ডেটা আপডেট: '+new Date().toLocaleTimeString()+' · '+a.length+' completed candles · '+tradeMessage+(quoteError?' · Quote: '+quoteError:'');
  }catch(e){
   const liveBadge=document.querySelector('.live');if(liveBadge)liveBadge.textContent='🔴 DATA OFFLINE';
   $('status').textContent='ডেটা/সংযোগ সমস্যা: '+e.message+'। সিগন্যাল তৈরি করা হয়নি।';
