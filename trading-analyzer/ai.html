@@ -89,7 +89,7 @@ window.addEventListener("error",function(e){var s=document.getElementById("statu
 
 const $=id=>document.getElementById(id);
 const lists={crypto:[['BTCUSDT','Bitcoin'],['ETHUSDT','Ethereum'],['SOLUSDT','Solana'],['BNBUSDT','BNB'],['XRPUSDT','XRP'],['DOGEUSDT','Dogecoin']],forex:[['EURUSD=X','EUR/USD'],['GBPUSD=X','GBP/USD'],['USDJPY=X','USD/JPY'],['AUDUSD=X','AUD/USD'],['USDCAD=X','USD/CAD']],stock:[['AAPL','Apple'],['MSFT','Microsoft'],['NVDA','NVIDIA'],['AMZN','Amazon'],['TSLA','Tesla'],['GOOGL','Alphabet']]};
-let candles=[],last=null,scanTimer=null,autoTrade=true,autoScan=true;
+let candles=[],last=null,scanTimer=null,autoTrade=true,autoScan=true,isScanning=false;
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
 const settings=load('ait_settings',{type:'crypto',symbol:'BTCUSDT',tf:'15m',autoScan:true,autoTrade:true});
 autoScan=settings.autoScan!==false;autoTrade=settings.autoTrade!==false;
@@ -122,14 +122,14 @@ async function fetchTimed(url,ms=9000){
 async function fetchData(){
  const type=$('type').value,sym=$('symbol').value,tf=interval();$('status').textContent='লাইভ ডেটা আনা হচ্ছে…';
  if(type==='crypto'){
-  const query='/api/v3/klines?symbol='+encodeURIComponent(sym)+'&interval='+tf+'&limit=120';
+  const query='/api/v3/klines?symbol='+encodeURIComponent(sym)+'&interval='+tf+'&limit=121';
   const hosts=['https://api.binance.com','https://api1.binance.com','https://api2.binance.com','https://api3.binance.com'];
   let lastError;
   for(const host of hosts){
    try{
     const r=await fetchTimed(host+query,7000);if(!r.ok)throw Error('HTTP '+r.status);
     const a=await r.json();if(!Array.isArray(a)||!a.length)throw Error('খালি ডেটা');
-    return a.map(x=>({time:x[0],open:+x[1],high:+x[2],low:+x[3],close:+x[4]}));
+    const closed=a.filter(x=>Number(x[6])<Date.now()&&Number.isFinite(+x[0])&&Number.isFinite(+x[1])&&Number.isFinite(+x[2])&&Number.isFinite(+x[3])&&Number.isFinite(+x[4])).map(x=>({time:Number(x[0]),open:+x[1],high:+x[2],low:+x[3],close:+x[4]})).sort((x,y)=>x.time-y.time);if(closed.length<35)throw Error('Binance-এ পর্যাপ্ত সম্পূর্ণ candle নেই');return closed.slice(-120);
    }catch(e){lastError=e}
   }
   throw Error('Binance-এর সব ডেটা সার্ভার থেকে সংযোগ পাওয়া যায়নি ('+(lastError?.name==='AbortError'?'সময় শেষ':lastError?.message||'Network error')+')');
@@ -257,20 +257,22 @@ function paper(d){
  return 'Paper Trade OPEN: '+d.sig+' · '+symbol;
 }
 async function run(){
+ if(isScanning)return;
+ isScanning=true;
  try{
   syncActivePosition();
   const a=await fetchData();
   candles=a;last=analyze(a);render(last);recordSignal(last);
   const tradeMessage=paper(last);stats(last);
   const liveBadge=document.querySelector('.live');if(liveBadge)liveBadge.textContent='🟢 DATA CONNECTED';
-  $('status').textContent='ডেটা আপডেট: '+new Date().toLocaleTimeString()+' · '+a.length+' candles · '+tradeMessage;
+  $('status').textContent='ডেটা আপডেট: '+new Date().toLocaleTimeString()+' · '+a.length+' completed candles · '+tradeMessage;
  }catch(e){
   const liveBadge=document.querySelector('.live');if(liveBadge)liveBadge.textContent='🔴 DATA OFFLINE';
   $('status').textContent='ডেটা/সংযোগ সমস্যা: '+e.message+'। সিগন্যাল তৈরি করা হয়নি।';
   $('simpleSignal').textContent='ডেটা পাওয়া যায়নি';$('simpleWhy').textContent='ডেটা উৎসে সংযোগ নেই; নতুন ট্রেড খোলা হয়নি।';
   $('simpleEntry').textContent='—';$('simpleSL').textContent='—';$('simpleTP').textContent='—';$('simplePrice').textContent='—';
   $('signal').textContent='NO DATA';$('signal').className='signal wait';$('simpleSignal').className='heroSignal wait';
- }
+ }finally{isScanning=false}
 }
 $('analyze').onclick=run;
 $('tf').onchange=()=>{persistSettings();syncActivePosition();stats();run()};$('symbol').onchange=()=>{persistSettings();syncActivePosition();stats();run()};
