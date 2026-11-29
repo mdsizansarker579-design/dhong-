@@ -24,8 +24,9 @@ export async function onRequestPost({ request, env }) {
 
   const apiKey = env?.GEMINI_API_KEY;
   if (!apiKey) {
+    console.error("JARVIS configuration error: GEMINI_API_KEY secret is missing");
     return Response.json({
-      error: "JARVIS AI চালু করতে Cloudflare Pages-এর Environment variables-এ GEMINI_API_KEY যোগ করতে হবে।"
+      error: "Cloudflare-এ GEMINI_API_KEY Secret পাওয়া যায়নি।"
     }, { status: 503 });
   }
 
@@ -54,16 +55,23 @@ export async function onRequestPost({ request, env }) {
       }
     );
 
-    const data = await response.json();
+    const raw = await response.text();
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      data = {};
+    }
+
     if (!response.ok) {
-      const status = response.status;
-      if (status === 429) {
-        return Response.json({ error: "Gemini API-এর ফ্রি ব্যবহারের সীমা আপাতত শেষ। কিছুক্ষণ পরে চেষ্টা করুন।" }, { status: 429 });
+      const detail = String(data?.error?.message || "কোনো বিস্তারিত বার্তা পাওয়া যায়নি").slice(0, 300);
+      console.error("Gemini API request failed:", response.status, detail);
+      if (response.status === 429) {
+        return Response.json({ error: "Gemini API ব্যবহারের সীমা শেষ বা অনুরোধের সংখ্যা বেশি। কিছুক্ষণ পরে চেষ্টা করুন।" }, { status: 429 });
       }
-      if (status === 400 || status === 401 || status === 403) {
-        return Response.json({ error: "Gemini API Key বা API সেটিংস সঠিক নয়। Cloudflare Secret এবং Google AI Studio সেটিংস পরীক্ষা করুন।" }, { status: 502 });
-      }
-      return Response.json({ error: "AI সার্ভার থেকে উত্তর পাওয়া যায়নি। পরে আবার চেষ্টা করুন।" }, { status: 502 });
+      return Response.json({
+        error: `Gemini API সমস্যা (HTTP ${response.status}): ${detail}`
+      }, { status: 502 });
     }
 
     const answer = (data?.candidates?.[0]?.content?.parts || [])
@@ -72,7 +80,8 @@ export async function onRequestPost({ request, env }) {
       .trim();
 
     if (!answer) {
-      return Response.json({ error: "AI থেকে খালি উত্তর এসেছে। আবার চেষ্টা করুন।" }, { status: 502 });
+      console.error("Gemini API returned no text candidate:", JSON.stringify(data?.promptFeedback || data?.candidates?.[0]?.finishReason || "empty response"));
+      return Response.json({ error: "Gemini থেকে খালি উত্তর এসেছে। Real-time Logs-এ বিস্তারিত দেখুন।" }, { status: 502 });
     }
 
     return Response.json({
@@ -85,8 +94,9 @@ export async function onRequestPost({ request, env }) {
       mode: "gemini-live"
     });
   } catch (error) {
+    console.error("JARVIS Gemini connection exception:", error?.message || String(error));
     return Response.json({
-      error: "AI সার্ভারের সঙ্গে সংযোগ করা যায়নি। ইন্টারনেট বা API সেটিংস পরীক্ষা করুন।"
+      error: "Gemini সার্ভারের সঙ্গে সংযোগে সমস্যা হয়েছে। Cloudflare Real-time Logs-এ বিস্তারিত দেখুন।"
     }, { status: 502 });
   }
 }
