@@ -945,9 +945,16 @@ async function sendAdminPasswordReset(event) {
 }
 window.sendAdminPasswordReset = sendAdminPasswordReset;
 // Login is not triggered by Enter; user must click the login button.
-$('logoutBtn').onclick = () => auth.signOut();
+$('logoutBtn').onclick = () => { window.__dhongLoginButtonClicked = false; auth.signOut(); };
+window.__dhongLoginButtonClicked = false;
 auth.onAuthStateChanged(async u => {
   if (u) {
+    if (!window.__dhongLoginButtonClicked) {
+      $('loginModal').style.display = 'flex';
+      $('loginError').style.color = '#e5c77f';
+      $('loginError').textContent = 'আগের লগইন সেশন পাওয়া গেছে। প্রবেশ করতে “লগইন করুন” বাটনে ক্লিক করুন।';
+      return;
+    }
     const output = $('loginError');
     output.style.color = '#ff9b9f';
     output.textContent = 'লগইন সফল। Firebase-এ অ্যাডমিন অনুমতি যাচাই হচ্ছে...';
@@ -1987,6 +1994,7 @@ window.dhongStartAdminPanel = function () {
 /* Password reset is intentionally independent of the Admin Panel's main script. */
 window.dhongAdminLogin = async function(event) {
   if (event) { event.preventDefault(); event.stopPropagation(); }
+  window.__dhongLoginButtonClicked = true;
   var emailInput = document.getElementById('adminEmailInput');
   var passInput = document.getElementById('adminPassInput');
   var output = document.getElementById('loginError');
@@ -2047,6 +2055,7 @@ window.dhongAdminLogin = async function(event) {
     document.getElementById('loginModal').style.display = 'none';
     output.textContent = '';
   } catch (error) {
+    window.__dhongLoginButtonClicked = false;
     console.error('DHONG admin login error:', error);
     output.style.color = '#ff9b9f';
     var messages = {
