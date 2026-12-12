@@ -902,7 +902,7 @@ function doLogin() {
   auth.signInWithEmailAndPassword($('adminEmailInput').value.trim(), $('adminPassInput').value)
     .catch(() => { $('loginError').textContent = '❌ ইমেইল বা পাসওয়ার্ড ভুল!'; });
 }
-$('loginBtn').onclick = doLogin;
+// Explicit login button click is handled by window.dhongAdminLogin.
 async function sendAdminPasswordReset(event) {
   if (event) { event.preventDefault(); event.stopPropagation(); }
   const button = $('forgotPasswordBtn');
@@ -944,7 +944,7 @@ async function sendAdminPasswordReset(event) {
   }
 }
 window.sendAdminPasswordReset = sendAdminPasswordReset;
-['adminEmailInput', 'adminPassInput'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); }));
+// Login is not triggered by Enter; user must click the login button.
 $('logoutBtn').onclick = () => auth.signOut();
 auth.onAuthStateChanged(async u => {
   if (u) {
