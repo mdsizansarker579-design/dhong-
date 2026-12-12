@@ -441,6 +441,7 @@ td{padding:13px 12px}
     <input type="email" id="adminEmailInput" placeholder="📧 অ্যাডমিন ইমেইল" autocomplete="username" style="margin-bottom:8px">
     <input type="password" id="adminPassInput" placeholder="🔑 পাসওয়ার্ড" autocomplete="current-password">
     <button class="btn primary" id="loginBtn" style="width:100%;margin-top:12px;padding:12px">লগইন করুন</button>
+    <button type="button" class="text-link" id="forgotPasswordBtn" style="display:block;margin:12px auto 0">পাসওয়ার্ড ভুলে গেছেন? রিসেট ইমেইল পাঠান</button>
     <div id="loginError" style="color:#c53030;font-size:12px;margin-top:10px;word-break:break-all"></div>
   </div>
 </div>
@@ -888,6 +889,18 @@ function doLogin() {
     .catch(() => { $('loginError').textContent = '❌ ইমেইল বা পাসওয়ার্ড ভুল!'; });
 }
 $('loginBtn').onclick = doLogin;
+$('forgotPasswordBtn').onclick = async () => {
+  const email = $('adminEmailInput').value.trim();
+  if (!email) { $('loginError').textContent = 'প্রথমে আপনার অ্যাডমিন ইমেইল লিখুন।'; $('adminEmailInput').focus(); return; }
+  try {
+    await auth.sendPasswordResetEmail(email);
+    $('loginError').style.color = '#0f9d6b';
+    $('loginError').textContent = 'পাসওয়ার্ড রিসেটের ইমেইল পাঠানো হয়েছে। আপনার Inbox/Spam দেখুন।';
+  } catch (error) {
+    $('loginError').style.color = '#c53030';
+    $('loginError').textContent = error.code === 'auth/user-not-found' ? 'এই ইমেইলে কোনো Firebase অ্যাকাউন্ট পাওয়া যায়নি।' : 'রিসেট ইমেইল পাঠানো যায়নি। ইমেইল যাচাই করে আবার চেষ্টা করুন।';
+  }
+};
 ['adminEmailInput', 'adminPassInput'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); }));
 $('logoutBtn').onclick = () => auth.signOut();
 auth.onAuthStateChanged(async u => {
