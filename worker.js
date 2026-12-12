@@ -20,10 +20,25 @@ function parseMoney(value) {
   const n = Number(value);
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
+function getDeliveryFee(deliveryArea, env = {}, subtotal = 0) {
+  if (deliveryArea !== "dhaka" && deliveryArea !== "outside_dhaka") throw new Error("INVALID_DELIVERY_AREA");
+  const threshold = env.FREE_DELIVERY_THRESHOLD === undefined || env.FREE_DELIVERY_THRESHOLD === null
+    ? 3000 : Number(env.FREE_DELIVERY_THRESHOLD);
+  if (!Number.isSafeInteger(threshold) || threshold < 0) throw new Error("FREE_DELIVERY_THRESHOLD_NOT_CONFIGURED");
+  if (threshold > 0 && Number(subtotal) >= threshold) return 0;
+  const configured = deliveryArea === "dhaka" ? env.DELIVERY_FEE_DHAKA : env.DELIVERY_FEE_OUTSIDE;
+  const fallback = deliveryArea === "dhaka" ? 70 : 130;
+  const fee = configured === undefined || configured === null
+    ? fallback
+    : (typeof configured === "string" && configured.trim() === "" ? NaN : Number(configured));
+  if (!Number.isSafeInteger(fee) || fee < 0) throw new Error("DELIVERY_FEE_NOT_CONFIGURED");
+  return fee;
+}
 function allowedOrigin(request, env) {
   const origin = request.headers.get("Origin") || "";
-  const allow = (env.ALLOWED_ORIGINS || "https://mdsizansarker579-design.github.io").split(",").map(x => x.trim());
-  return allow.includes(origin) ? origin : "";
+  const allow = (env.ALLOWED_ORIGINS || "https://mdsizansarker579-design.github.io,https://dhong-staging.pages.dev").split(",").map(x => x.trim());
+  const stagingPreview = /^https:\/\/[a-z0-9-]+\.dhong-staging\.pages\.dev$/.test(origin);
+  return allow.includes(origin) || stagingPreview ? origin : "";
 }
 function withCors(response, origin) {
   if (!origin) return response;
@@ -332,6 +347,46 @@ async function handleAdminApi(request, env, url) {
       return json({ error: "ADMIN_ORDER_UPDATE_FAILED" }, 500);
     }
   }
+
+  if (url.pathname === "/api/admin/catalog" && request.method === "GET") {
+    try {
+      const result = await env.DHONG.prepare("SELECT product_id, title, price, sale_price, stock, active, updated_at FROM dhong_catalog ORDER BY title COLLATE NOCASE").all();
+      return json({ ok: true, total: (result.results || []).length, products: result.results || [] });
+    } catch {
+      return json({ error: "ADMIN_CATALOG_READ_FAILED" }, 500);
+    }
+  }
+
+  const catalogPrefix = "/api/admin/catalog/";
+  const catalogId = url.pathname.startsWith(catalogPrefix) ? url.pathname.slice(catalogPrefix.length) : "";
+  const catalogMatch = /^[A-Za-z0-9_-]{1,100}$/.test(catalogId) ? catalogId : "";
+  if (catalogMatch && request.method === "PATCH") {
+    let body;
+    try { body = await readJson(request); }
+    catch (error) { return json({ error: error.message }, error.message === "BODY_TOO_LARGE" ? 413 : 400); }
+    const price = parseMoney(body?.price);
+    const salePrice = parseMoney(body?.sale_price);
+    const stock = Number(body?.stock);
+    const active = body?.active === undefined ? 1 : (body.active === true || body.active === 1 ? 1 : (body.active === false || body.active === 0 ? 0 : -1));
+    const expectedUpdatedAt = cleanText(body?.expected_updated_at, 40);
+    if (price === null || salePrice === null || salePrice > price || !Number.isSafeInteger(stock) || stock < 0 || stock > 1000000 || active < 0 || !expectedUpdatedAt) return json({ error: "INVALID_CATALOG_UPDATE" }, 400);
+    try {
+      const existing = await env.DHONG.prepare("SELECT product_id, title, price, sale_price, stock, active, updated_at FROM dhong_catalog WHERE product_id = ?").bind(catalogMatch).first();
+      if (!existing) return json({ error: "CATALOG_PRODUCT_NOT_FOUND" }, 404);
+      if (existing.updated_at !== expectedUpdatedAt) return json({ error: "CATALOG_UPDATE_CONFLICT", current: existing }, 409);
+      const now = new Date().toISOString();
+      const oldValues = JSON.stringify({ price: existing.price, sale_price: existing.sale_price, stock: existing.stock, active: existing.active });
+      const newValues = JSON.stringify({ price, sale_price: salePrice, stock, active });
+      const results = await env.DHONG.batch([
+        env.DHONG.prepare("UPDATE dhong_catalog SET price = ?, sale_price = ?, stock = ?, active = ?, updated_at = ? WHERE product_id = ? AND updated_at = ?").bind(price, salePrice, stock, active, now, catalogMatch, expectedUpdatedAt),
+        env.DHONG.prepare("INSERT INTO dhong_admin_catalog_audit (product_id, admin_uid, old_values_json, new_values_json, changed_at) SELECT ?, ?, ?, ?, ? WHERE changes() > 0").bind(catalogMatch, admin.uid, oldValues, newValues, now)
+      ]);
+      if (!results[0]?.meta?.changes) return json({ error: "CATALOG_UPDATE_CONFLICT" }, 409);
+      return json({ ok: true, changed: true, product: { ...existing, price, sale_price: salePrice, stock, active, updated_at: now } });
+    } catch {
+      return json({ error: "ADMIN_CATALOG_UPDATE_FAILED" }, 500);
+    }
+  }
   return json({ error: "NOT_FOUND" }, 404);
 }
 
@@ -360,8 +415,12 @@ async function handle(request, env) {
       INVALID_CATALOG_PRICE:503, INVALID_CATALOG_VARIANTS:503, VARIANT_UNAVAILABLE:409, INSUFFICIENT_VARIANT_STOCK:409, TOTAL_OVERFLOW:400 };
     return json({ error: e.message }, map[e.message] || 400);
   }
-  const deliveryFee = Number(env.DELIVERY_FEE_DEFAULT ?? 130);
-  if (!Number.isSafeInteger(deliveryFee) || deliveryFee < 0) return json({ error: "DELIVERY_FEE_NOT_CONFIGURED" }, 503);
+  let deliveryFee;
+  try { deliveryFee = getDeliveryFee(body?.delivery_area, env, quote.subtotal); }
+  catch (e) {
+    const status = e.message === "INVALID_DELIVERY_AREA" ? 400 : 503;
+    return json({ error: e.message }, status);
+  }
   // The server calculates totals and atomically reserves product + selected variant stock.
   // Discounts remain disabled until a separately reviewed server-side ruleset exists.
   const total = quote.subtotal + deliveryFee;
@@ -398,4 +457,4 @@ export default {
     return withCors(response, origin);
   }
 };
-export { normalizePhone, quoteItems, handle };
+export { normalizePhone, quoteItems, getDeliveryFee, handle };
