@@ -2270,6 +2270,9 @@ $('iSave').onclick = () => {
   db.ref('dhong_integrations/supplier').update({ name: $('iName').value.trim(), url, key: $('iKey').value.trim(), on: !!integ.on })
     .then(() => toast('✅ সেভ হয়েছে')).catch(fail);
 };
+window.dhongStartAdminPanel = function () {
+  if (!started) { started = true; startListeners(); }
+};
 </script>
 <script>
 /* Password reset is intentionally independent of the Admin Panel's main script. */
@@ -2305,8 +2308,35 @@ window.dhongAdminLogin = async function(event) {
     output.style.color = '#e5c77f';
     output.textContent = 'Firebase-এ লগইন যাচাই হচ্ছে...';
     await firebase.auth().signInWithEmailAndPassword(email, password);
-    output.style.color = '#82dfb2';
+    output.style.color = '#e5c77f';
     output.textContent = 'লগইন সফল। অ্যাডমিন অনুমতি যাচাই হচ্ছে...';
+    var currentUser = firebase.auth().currentUser;
+    if (!firebase.database) throw new Error('Firebase Realtime Database SDK লোড হয়নি।');
+    var permissionRead = firebase.database().ref('dhong_admins/' + currentUser.uid).once('value');
+    var permissionTimeout = new Promise(function (_, reject) {
+      setTimeout(function () { reject(new Error('১৫ সেকেন্ডেও Firebase Database উত্তর দেয়নি।')); }, 15000);
+    });
+    var permissionSnapshot;
+    try {
+      permissionSnapshot = await Promise.race([permissionRead, permissionTimeout]);
+    } catch (permissionError) {
+      output.style.color = '#ff9b9f';
+      output.textContent = '❌ অ্যাডমিন অনুমতি যাচাই ব্যর্থ: ' + (permissionError.code || permissionError.message || 'Unknown error');
+      return;
+    }
+    if (permissionSnapshot.val() !== true) {
+      output.style.color = '#ff9b9f';
+      output.textContent = '❌ এই অ্যাকাউন্টে অ্যাডমিন অনুমতি নেই। UID: ' + currentUser.uid + ' — Firebase dhong_admins/' + currentUser.uid + ' = true হতে হবে।';
+      return;
+    }
+    if (typeof window.dhongStartAdminPanel !== 'function') {
+      output.style.color = '#ff9b9f';
+      output.textContent = '❌ Admin Panel-এর মূল স্ক্রিপ্ট চালু হয়নি। পেজ Reload করে আবার চেষ্টা করুন।';
+      return;
+    }
+    window.dhongStartAdminPanel();
+    document.getElementById('loginModal').style.display = 'none';
+    output.textContent = '';
   } catch (error) {
     console.error('DHONG admin login error:', error);
     output.style.color = '#ff9b9f';
