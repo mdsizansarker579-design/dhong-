@@ -890,31 +890,47 @@ function doLogin() {
     .catch(() => { $('loginError').textContent = '❌ ইমেইল বা পাসওয়ার্ড ভুল!'; });
 }
 $('loginBtn').onclick = doLogin;
-$('forgotPasswordBtn').onclick = async () => {
+async function sendAdminPasswordReset(event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  const button = $('forgotPasswordBtn');
+  const output = $('loginError');
   const email = $('adminEmailInput').value.trim();
+  output.style.color = '#ff9b9f';
   if (!email) {
-    $('loginError').style.color = '#ff9b9f';
-    $('loginError').textContent = 'প্রথমে আপনার অ্যাডমিন ইমেইল লিখুন।';
+    output.textContent = 'প্রথমে আপনার অ্যাডমিন ইমেইল লিখুন।';
     $('adminEmailInput').focus();
     return;
   }
+  if (!window.firebase || !firebase.auth) {
+    output.textContent = 'Firebase Auth লোড হয়নি। পেজ Refresh করে আবার চেষ্টা করুন।';
+    return;
+  }
+  button.disabled = true;
+  button.style.opacity = '.65';
+  output.style.color = '#e5c77f';
+  output.textContent = 'রিসেট ইমেইল পাঠানো হচ্ছে...';
   try {
     await auth.sendPasswordResetEmail(email);
-    $('loginError').style.color = '#82dfb2';
-    $('loginError').textContent = 'রিসেট ইমেইল পাঠানোর অনুরোধ সফল হয়েছে। Inbox ও Spam/Junk ফোল্ডার দেখুন।';
+    output.style.color = '#82dfb2';
+    output.textContent = 'রিসেট ইমেইল পাঠানোর অনুরোধ সফল হয়েছে। Inbox ও Spam/Junk ফোল্ডার দেখুন।';
   } catch (error) {
     console.error('Password reset error:', error);
-    $('loginError').style.color = '#ff9b9f';
+    output.style.color = '#ff9b9f';
     const messages = {
-      'auth/invalid-email': 'ইমেইল ঠিকানাটি সঠিক নয়।',
-      'auth/user-not-found': 'এই ইমেইলে অ্যাকাউন্ট পাওয়া যায়নি।',
-      'auth/too-many-requests': 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
-      'auth/unauthorized-continue-uri': 'Firebase-এ এই সাইটের ডোমেইন অনুমোদিত নয়।',
-      'auth/operation-not-allowed': 'Firebase Authentication-এ Email/Password সুবিধাটি চালু নেই।'
+      'auth/invalid-email': 'ইমেইল ঠিকানাটি সঠিক নয়।',
+      'auth/user-not-found': 'এই ইমেইলে অ্যাকাউন্ট পাওয়া যায়নি।',
+      'auth/too-many-requests': 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
+      'auth/unauthorized-continue-uri': 'Firebase-এ এই সাইটের ডোমেইন অনুমোদিত নয়।',
+      'auth/operation-not-allowed': 'Firebase Authentication-এ Email/Password সুবিধাটি চালু নেই.',
+      'auth/network-request-failed': 'ইন্টারনেট বা Firebase সংযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন।'
     };
-    $('loginError').textContent = messages[error.code] || 'রিসেট ইমেইল পাঠানো যায়নি (' + (error.code || 'unknown') + ')। এই বার্তাটির স্ক্রিনশট পাঠান।';
+    output.textContent = messages[error.code] || 'রিসেট ইমেইল পাঠানো যায়নি (' + (error.code || error.message || 'unknown') + ')।';
+  } finally {
+    button.disabled = false;
+    button.style.opacity = '1';
   }
-};
+}
+$('forgotPasswordBtn').addEventListener('click', sendAdminPasswordReset);
 ['adminEmailInput', 'adminPassInput'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); }));
 $('logoutBtn').onclick = () => auth.signOut();
 auth.onAuthStateChanged(async u => {
