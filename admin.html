@@ -7,54 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js">// Export a validated, minimal catalog snapshot for the isolated D1 staging importer.
-// This does not write to Firebase, Cloudflare, or any database.
-$('exportD1CatalogBtn').onclick = () => {
-  try {
-    if (!products.length) throw new Error('একটিও পণ্য লোড হয়নি।');
-    const rows = products.map((p, index) => {
-      const id = String(p.id ?? '').trim();
-      const title = String(p.name ?? '').trim();
-      const listedPrice = Number(p.price);
-      const oldPrice = Number(p.oldPrice);
-      const hasSale = Number.isSafeInteger(oldPrice) && oldPrice > listedPrice;
-      const price = hasSale ? oldPrice : listedPrice;
-      const sale_price = hasSale ? listedPrice : 0;
-      const rawVariants = p.variants
-        ? (Array.isArray(p.variants) ? p.variants : Object.values(p.variants))
-        : [];
-      const variants = rawVariants.filter(Boolean).map(v => ({
-        color: String(v.color ?? '').trim(),
-        size: String(v.size ?? '').trim(),
-        stock: Number(v.stock)
-      }));
-      const stock = variants.length
-        ? variants.reduce((sum, v) => sum + (Number.isSafeInteger(v.stock) && v.stock >= 0 ? v.stock : 0), 0)
-        : Number(p.stock);
-      if (!id || id.length > 100 || !title || title.length > 180 ||
-          !Number.isSafeInteger(price) || price < 0 ||
-          !Number.isSafeInteger(sale_price) || sale_price < 0 ||
-          !Number.isSafeInteger(stock) || stock < 0 ||
-          variants.some(v => !v.color || v.color.length > 40 || !v.size || v.size.length > 40 ||
-            !Number.isSafeInteger(v.stock) || v.stock < 0)) {
-        throw new Error('পণ্য #' + (index + 1) + ' এর ID, নাম, দাম বা স্টক যাচাই করা যায়নি।');
-      }
-      return { product_id: id, title, price, sale_price, stock, active: 1, variants };
-    });
-    const doc = { schema: 'dhong_catalog_v1', exported_at: new Date().toISOString(), products: rows };
-    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'dhong-catalog-staging.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    toast('✅ ' + rows.length + 'টি পণ্যের Staging Catalog JSON তৈরি হয়েছে। এটি এখনো কোনো সার্ভারে আপলোড হয়নি।');
-  } catch (err) {
-    console.error(err);
-    fail(err);
-  }
-};
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js">
 </script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
@@ -1500,6 +1453,405 @@ $('feedBtn').onclick = () => {
   a.download = 'dhong-meta-catalog.csv';
   a.click(); URL.revokeObjectURL(a.href);
   toast('✅ ' + r.count + 'টি পণ্যের ফিড ডাউনলোড হয়েছে' + (r.skipped ? ' (' + r.skipped + 'টি ছবির লিংক না থাকায় বাদ)' : ''));
+};
+
+$('productForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('saveProductBtn'); btn.disabled = true; btn.textContent = 'সংরক্ষণ হচ্ছে...';
+  try {
+    await pendingUploads;
+    const key = $('editKey').value, old = key ? products.find(p => p._key === key) : null;
+    if (key && !old) throw new Error('পণ্যটি আর নেই, পেজ রিফ্রেশ করুন।');
+    let main = mainFull || $('pImg').value.trim() || existing.main || '';
+    const urlColors = $('pColors').value.split(',').map(s => s.trim()).filter(Boolean);
+    const kept = colorsFull.length ? [] : existing.colors.filter(c => !isUrl(c));
+    let colors = [...kept, ...urlColors, ...colorsFull];
+    let thumb;
+    if (cloudReady()) {
+      toast('☁️ ছবি আপলোড হচ্ছে...');
+      if (String(main).startsWith('data:')) main = await cloudUpload(main);
+      const up = [];
+      for (const c of colors) up.push(String(c).startsWith('data:') ? await cloudUpload(c) : c);
+      colors = up;
+      thumb = cloudThumb(main);
+    } else {
+      thumb = String(main).startsWith('data:') ? await shrink(main, THUMB_MAX, THUMB_Q) : main;
+    }
+    const id = old ? old.id : Date.now(), price = Number($('pPrice').value);
+    const vClean = [], seen = new Set();
+    for (const v of variants) {
+      const color = String(v.color || '').trim() || 'Standard', size = String(v.size || '').trim() || 'Free Size', k = color + '|' + size;
+      if (seen.has(k)) throw new Error('একই ভেরিয়েন্ট দুইবার আছে: ' + color + ' / ' + size);
+      seen.add(k); vClean.push({ color, size, stock: Math.max(0, Math.floor(Number(v.stock) || 0)) });
+    }
+    const totalStock = vClean.length ? vClean.reduce((s, v) => s + v.stock, 0) : Number($('pStock').value) || 0;
+    const data = {
+      id, name: $('pName').value.trim(), cat: $('pCat').value.trim(), price,
+      oldPrice: Number($('pOldPrice').value) || price, stock: totalStock, variants: vClean,
+      opt1Label: $('vL1').value.trim(), opt2Label: $('vL2').value.trim(),
+      rating: $('pRating').value || '5.0', sales: Number($('pSales').value) || 0,
+      quality: $('pQuality').value, img: thumb, imgMain: isUrl(main) ? main : '', colors, hasFull: true,
+      video: $('pVideo').value, desc: $('pDesc').value, comments: old ? (old.comments || []) : []
+    };
+    await db.ref('dhong_images/' + id).set({ main, colors });
+    if (old) await db.ref('dhong_products/' + old._key).set(data); else await db.ref('dhong_products').push(data);
+    toast(old ? '✅ পণ্য আপডেট হয়েছে' : '✅ নতুন পণ্য যোগ হয়েছে');
+    resetProductForm();
+  } catch (err) { console.error(err); fail(err); }
+  finally { btn.disabled = false; btn.textContent = '💾 পণ্য সংরক্ষণ করুন'; }
+});
+
+function editProduct(key) {
+  const p = products.find(x => x._key === key); if (!p) return;
+  const set = (id, v) => $(id).value = v ?? '';
+  $('editKey').value = key;
+  set('pName', p.name); set('pCat', p.cat); set('pPrice', p.price); set('pOldPrice', p.oldPrice || p.price);
+  set('pStock', p.stock || 0); set('pRating', p.rating || '5.0'); set('pSales', p.sales || 0);
+  set('pQuality', p.quality); set('pVideo', p.video); set('pDesc', p.desc);
+  $('vL1').value = p.opt1Label || ''; $('vL2').value = p.opt2Label || '';
+  variants = variantsOf(p).map(v => ({ color: v.color, size: v.size, stock: Number(v.stock) || 0 })); renderVariants();
+  const cols = p.colors ? (Array.isArray(p.colors) ? p.colors : Object.values(p.colors)) : [];
+  mainFull = ''; colorsFull = []; existing = { main: p.imgMain || p.img || '', colors: cols };
+  set('pImg', isUrl(p.imgMain || p.img) ? (p.imgMain || p.img) : ''); set('pColors', cols.filter(isUrl).join(', '));
+  showPreview(p.img);
+  $('formTitle').textContent = '✏️ এডিট করুন: ' + p.name; $('cancelEdit').style.display = 'inline-flex'; prodTab('form');
+  document.querySelector('[data-page="products"]').click();
+  scrollTo({ top: 0, behavior: 'smooth' });
+}
+function deleteProduct(key) {
+  const p = products.find(x => x._key === key); if (!p || !confirm('এই পণ্যটি ডিলিট করবেন? (' + p.name + ')')) return;
+  Promise.all([db.ref('dhong_products/' + key).remove(), db.ref('dhong_images/' + p.id).remove()]).then(() => toast('✅ পণ্য মুছে গেছে')).catch(fail);
+}
+
+/* ---------- Courier (Steadfast, Cloudflare Worker এর মাধ্যমে) ---------- */
+function fillCourierForm() {
+  const v = (id, val) => { const el = $(id); if (el) el.value = val || ''; };
+  v('cProxy', courier.proxyUrl); v('cNote', courier.note);
+}
+$('courierForm').addEventListener('submit', e => {
+  e.preventDefault();
+  // set() পুরো নোড বদলায়, তাই আগের apiKey/secretKey ডাটাবেস থেকে মুছে যায়
+  db.ref('dhong_courier').set({ proxyUrl: $('cProxy').value.trim(), note: $('cNote').value.trim() })
+    .then(() => toast('✅ কুরিয়ার সেটিংস সংরক্ষণ হয়েছে (পুরনো Key মুছে গেছে)')).catch(fail);
+});
+async function courierCall(path, method, body) {
+  const proxy = (courier.proxyUrl || '').replace(/\/$/, '');
+  if (!proxy) throw new Error('Courier ট্যাবে Worker URL দিন।');
+  const token = await auth.currentUser.getIdToken();
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + token };
+  let r;
+  try { r = await fetch(proxy + path, { method, headers, body: body ? JSON.stringify(body) : undefined }); }
+  catch { throw new Error('Worker-এ পৌঁছানো যায়নি। URL ও ALLOWED_ORIGIN ঠিক আছে কিনা দেখুন।'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message || 'কুরিয়ার API এরর (' + r.status + ')');
+  return j;
+}
+$('cTest').onclick = () => courierCall('/get_balance', 'GET')
+  .then(j => toast('✅ সংযোগ ঠিক আছে। ব্যালেন্স: ৳' + (j.current_balance ?? '?'))).catch(fail);
+
+async function sendCourier(key, btn) {
+  const o = orders.find(x => x._key === key); if (!o || o.consignment_id) return;
+  let phone = String(o.phone || '').replace(/\D/g, '').replace(/^88/, '');
+  if (!/^01\d{9}$/.test(phone)) return toast('ফোন নম্বর সঠিক নয় (১১ ডিজিট, 01 দিয়ে শুরু)।', true);
+  if (!o.address) return toast('ঠিকানা নেই।', true);
+  if (!confirm(`#DH-${o.id} অর্ডারটি কুরিয়ারে পাঠাবেন? COD: ৳${o.total}`)) return;
+  btn.disabled = true;
+  try {
+    const j = await courierCall('/create_order', 'POST', {
+      invoice: 'DH-' + o.id, recipient_name: o.customer_name || 'Customer', recipient_phone: phone,
+      recipient_address: o.address, cod_amount: Number(o.total || 0), note: courier.note || ''
+    });
+    const c = j.consignment;
+    if (!c || !c.consignment_id) throw new Error(j.message || 'কুরিয়ার অর্ডার তৈরি হয়নি।');
+    await db.ref('dhong_orders/' + key).update({
+      courier: 'Steadfast', consignment_id: String(c.consignment_id), tracking_code: c.tracking_code || '',
+      courier_status: c.status || 'in_review', status: 'Processing'
+    });
+    await syncTrack(key, { status: 'Processing', courier_status: c.status || 'in_review', tracking_code: c.tracking_code || '' });
+    toast('✅ কুরিয়ারে পাঠানো হয়েছে। CID: ' + c.consignment_id);
+  } catch (err) { fail(err); btn.disabled = false; }
+}
+async function trackCourier(key, btn) {
+  const o = orders.find(x => x._key === key); if (!o || !o.consignment_id) return;
+  btn.disabled = true;
+  try {
+    const j = await courierCall('/status_by_cid/' + encodeURIComponent(o.consignment_id), 'GET');
+    const st = j.delivery_status || 'unknown';
+    await db.ref('dhong_orders/' + key + '/courier_status').set(st);
+    await syncTrack(key, { courier_status: st });
+    toast('📦 কুরিয়ার স্ট্যাটাস: ' + st);
+  } catch (err) { fail(err); }
+  btn.disabled = false;
+}
+
+/* ---------- Settings ---------- */
+const toLocalInput = ms => ms ? new Date(ms - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+$('quickOfferBtn').onclick = () => {
+  const h = Number($('setTimerHours').value);
+  if (!(h > 0)) return toast('ঘণ্টা দিন।', true);
+  $('setOfferEnd').value = toLocalInput(Date.now() + h * 3600 * 1000);
+  toast('সময় বসানো হয়েছে, নিচে "সেটিংস সেভ করুন" চাপুন');
+};
+/* ---------- ক্যাটাগরি: ছবি ও অপশনের নাম ---------- */
+let catImgs = {}, catOpts = {}, catExtra = [], catSig = '';
+const allCats = () => [...new Set([...products.map(p => p.cat), ...catExtra].filter(Boolean))];
+function renderCatImgs(force) {
+  const cats = allCats();
+  const sig = cats.join('|') + JSON.stringify(catImgs) + JSON.stringify(catOpts);
+  if (!force && sig === catSig) return;
+  catSig = sig;
+  $('categoryList').innerHTML = cats.map(c => `<option value="${esc(c)}">`).join('');
+  $('catImgBox').innerHTML = cats.map(c => { const o = catOpts[c] || {}, hasProd = products.some(p => p.cat === c);
+    return `<div class="ed-item"><div class="ed-head"><span style="display:flex;gap:8px;align-items:center">${safeUrl(catImgs[c]) ? `<img class="thumb" src="${safeUrl(catImgs[c])}" alt="">` : '<span class="thumb" style="display:grid;place-items:center;background:#f1f1f1">🛍️</span>'}${esc(c)}</span>
+      ${hasProd ? '' : `<button type="button" class="btn red sm" data-cdel="${esc(c)}">🗑️ মুছুন</button>`}</div>
+      <div class="two"><div class="field-group" style="margin:0">১ম অপশনের নাম<input data-ccat="${esc(c)}" data-copt="l1" value="${esc(o.l1 || '')}" placeholder="যেমন: রং"></div>
+      <div class="field-group" style="margin:0">২য় অপশনের নাম<input data-ccat="${esc(c)}" data-copt="l2" value="${esc(o.l2 || '')}" placeholder="যেমন: সাইজ"></div></div>
+      <input placeholder="ক্যাটাগরির ছবির লিংক (https://...)" value="${isUrl(catImgs[c]) ? esc(catImgs[c]) : ''}" data-cat="${esc(c)}"><input type="file" accept="image/*" data-catfile="${esc(c)}"></div>`; }).join('')
+    || '<div class="muted">উপরে নতুন ক্যাটাগরি যোগ করুন, অথবা পণ্য যোগ করলে ক্যাটাগরি এখানে আসবে।</div>';
+}
+$('catAddBtn').onclick = () => {
+  const n = $('catNew').value.trim().slice(0, 40); if (!n) return;
+  if (!allCats().includes(n)) catExtra.push(n);
+  $('catNew').value = ''; renderCatImgs(true); toast('✅ ক্যাটাগরি যোগ হয়েছে, নিচে সেভ চাপুন');
+};
+$('catImgBox').addEventListener('click', e => {
+  const b = e.target.closest('[data-cdel]'); if (!b) return;
+  catExtra = catExtra.filter(x => x !== b.dataset.cdel); delete catOpts[b.dataset.cdel]; delete catImgs[b.dataset.cdel]; renderCatImgs(true);
+});
+$('catImgBox').addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.copt !== undefined) { const c = t.dataset.ccat; catOpts[c] = catOpts[c] || {}; catOpts[c][t.dataset.copt] = t.value.trim().slice(0, 30); return; }
+  const c = t.dataset.cat; if (c === undefined) return;
+  const v = t.value.trim(); if (v) catImgs[c] = v; else delete catImgs[c];
+});
+$('catImgBox').addEventListener('change', async e => {
+  const c = e.target.dataset.catfile; if (c === undefined || !e.target.files[0]) return;
+  try {
+    toast('ছবি প্রসেস হচ্ছে...');
+    let u = await shrink(await fileToDataUrl(e.target.files[0]), cloudReady() ? 500 : 160, .8);
+    if (cloudReady()) u = await cloudUpload(u);
+    catImgs[c] = u; renderCatImgs(true);
+    toast('✅ ছবি বসানো হয়েছে, নিচে সেভ চাপুন');
+  } catch (err) { fail(err); }
+});
+// পণ্য ফর্মে ক্যাটাগরি বাছলে অপশনের নাম নিজে বসে
+function updatePh() {
+  $('vColors').placeholder = ($('vL1').value.trim() || '১ম অপশন') + '-এর মান: কালো, সাদা (কমা দিয়ে)';
+  $('vSizes').placeholder = ($('vL2').value.trim() || '২য় অপশন') + '-এর মান: M, L, XL (কমা দিয়ে)';
+}
+['vL1', 'vL2'].forEach(id => $(id).addEventListener('input', updatePh));
+$('pCat').addEventListener('change', () => {
+  const o = catOpts[$('pCat').value.trim()];
+  if (o && (o.l1 || o.l2)) { $('vL1').value = o.l1 || ''; $('vL2').value = o.l2 || ''; renderVariants(); updatePh(); toast('✅ এই ক্যাটাগরির অপশনের নাম বসানো হয়েছে'); }
+});
+
+/* ---------- ছবি বাছাই (Cloudinary থাকলে সেখানে, নইলে ছোট করে ডাটাবেসে) ---------- */
+async function pickImg(file, maxPx) {
+  toast('ছবি প্রসেস হচ্ছে...');
+  let u = await shrink(await fileToDataUrl(file), cloudReady() ? maxPx : Math.min(maxPx, 700), .8);
+  if (cloudReady()) u = await cloudUpload(u);
+  return u;
+}
+
+/* ---------- হিরো স্লাইড এডিটর ---------- */
+let heroSlides = [], trustItems = [];
+const TRUST_DEF = [
+  { icon: '🚚', text: 'সারা বাংলাদেশে|ফাস্ট ডেলিভারি' }, { icon: '🛡️', text: 'নিরাপদ লেনদেন|ক্যাশ অন ডেলিভারি' },
+  { icon: '🔄', text: 'সহজ রিটার্ন|ও এক্সচেঞ্জ' }, { icon: '🎁', text: 'বিশেষ অফার|সাথে থাকুন' }
+];
+function renderHeroEditor() {
+  $('heroEditor').innerHTML = heroSlides.map((s, i) => `<div class="ed-item">
+    <div class="ed-head"><span>🖼️ স্লাইড ${i + 1}</span><span>
+      <button type="button" class="btn ghost sm" data-hmv="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''}>⬆️</button>
+      <button type="button" class="btn ghost sm" data-hmv="${i}" data-d="1" ${i === heroSlides.length - 1 ? 'disabled' : ''}>⬇️</button>
+      <button type="button" class="btn red sm" data-hdel="${i}">🗑️ মুছুন</button></span></div>
+    <input data-hi="${i}" data-hf="title" placeholder="বড় লেখা (যেমন: স্টাইলেই আলাদা,|সবসময় সবার আগে!)" value="${esc(s.title)}">
+    <input data-hi="${i}" data-hf="sub" placeholder="ছোট লেখা (ঐচ্ছিক)" value="${esc(s.sub)}">
+    <input data-hi="${i}" data-hf="btn" placeholder="বাটনের লেখা (ঐচ্ছিক, যেমন: অর্ডার করুন →)" value="${esc(s.btn)}">
+    <input type="file" accept="image/*" data-hfile="${i}">
+    <input data-hi="${i}" data-hf="img" placeholder="অথবা ছবির লিংক https://..." value="${isUrl(s.img) ? esc(s.img) : ''}">
+    ${safeUrl(s.img) ? `<img class="ed-prev" src="${safeUrl(s.img)}" alt="">` : ''}</div>`).join('')
+    || '<div class="muted" style="margin-bottom:10px">কোনো কাস্টম স্লাইড নেই। সাইটে ডিফল্ট ব্র্যান্ড স্লাইড দেখাবে।</div>';
+}
+$('heroEditor').addEventListener('input', e => {
+  const t = e.target; if (t.dataset.hi === undefined) return;
+  heroSlides[+t.dataset.hi][t.dataset.hf] = t.value;
+});
+$('heroEditor').addEventListener('change', async e => {
+  const t = e.target;
+  if (t.dataset.hf === 'img') return renderHeroEditor();
+  if (t.dataset.hfile !== undefined && t.files[0]) {
+    try { heroSlides[+t.dataset.hfile].img = await pickImg(t.files[0], 1200); renderHeroEditor(); toast('✅ ছবি বসানো হয়েছে, নিচে সেভ চাপুন'); } catch (err) { fail(err); }
+  }
+});
+$('heroEditor').addEventListener('click', e => {
+  const del = e.target.closest('[data-hdel]'), mv = e.target.closest('[data-hmv]');
+  if (del) { heroSlides.splice(+del.dataset.hdel, 1); renderHeroEditor(); }
+  if (mv) {
+    const i = +mv.dataset.hmv, j = i + Number(mv.dataset.d);
+    if (heroSlides[j]) { [heroSlides[i], heroSlides[j]] = [heroSlides[j], heroSlides[i]]; renderHeroEditor(); }
+  }
+});
+$('heroAdd').onclick = () => {
+  if (heroSlides.length >= 6) return toast('সর্বোচ্চ ৬টি স্লাইড।', true);
+  heroSlides.push({ title: '', sub: '', btn: '', img: '' }); renderHeroEditor();
+};
+
+/* ---------- ট্রাস্ট বক্স এডিটর ---------- */
+function renderTrustEditor() {
+  $('trustEditor').innerHTML = trustItems.map((t, i) => `<div class="ed-item"><div style="display:grid;grid-template-columns:72px 1fr;gap:10px;align-items:end">
+    <div class="field-group" style="margin:0">আইকন<input data-ti="${i}" data-tf="icon" value="${esc(t.icon)}" maxlength="4" style="text-align:center;font-size:20px"></div>
+    <div class="field-group" style="margin:0">লেখা (নতুন লাইনে | দিন)<input data-ti="${i}" data-tf="text" value="${esc(t.text)}"></div></div></div>`).join('');
+}
+$('trustEditor').addEventListener('input', e => { const t = e.target; if (t.dataset.ti !== undefined) trustItems[+t.dataset.ti][t.dataset.tf] = t.value; });
+
+/* ---------- লোগো ও প্রমো ছবি ---------- */
+function prevImg(imgId, url) { const el = $(imgId); if (safeUrl(url)) { el.src = safeUrl(url); el.style.display = 'block'; } else el.style.display = 'none'; }
+$('setLogoUrl').addEventListener('input', e => prevImg('logoPrev', e.target.value));
+$('setPromoImg').addEventListener('input', e => prevImg('promoPrev', e.target.value));
+$('logoFile').addEventListener('change', async e => {
+  if (!e.target.files[0]) return;
+  try { const u = await pickImg(e.target.files[0], 400); $('setLogoUrl').value = u; prevImg('logoPrev', u); toast('✅ লোগো বসানো হয়েছে, নিচে সেভ চাপুন'); } catch (err) { fail(err); }
+});
+$('promoFile').addEventListener('change', async e => {
+  if (!e.target.files[0]) return;
+  try { const u = await pickImg(e.target.files[0], 1200); $('setPromoImg').value = u; prevImg('promoPrev', u); toast('✅ ছবি বসানো হয়েছে, নিচে সেভ চাপুন'); } catch (err) { fail(err); }
+});
+$('logoClear').onclick = () => { $('setLogoUrl').value = ''; prevImg('logoPrev', ''); };
+
+/* ---------- সেটিংস ফর্ম ভরা ও সেভ ---------- */
+function fillSettingsForm() {
+  try { catImgs = JSON.parse(settings.catImagesJson || '{}') || {}; } catch (e) { catImgs = {}; }
+  renderCatImgs(true);
+  try { catOpts = JSON.parse(settings.catOptsJson || '{}') || {}; } catch (e) { catOpts = {}; }
+  try { catExtra = JSON.parse(settings.catExtraJson || '[]') || []; } catch (e) { catExtra = []; }
+  try { heroSlides = JSON.parse(settings.heroSlidesJson || '[]') || []; } catch (e) { heroSlides = []; }
+  try { trustItems = JSON.parse(settings.trustJson || 'null') || []; } catch (e) { trustItems = []; }
+  trustItems = TRUST_DEF.map((d, i) => Object.assign({}, d, trustItems[i] || {}));
+  renderCatImgs(true); renderHeroEditor(); renderTrustEditor();
+  const v = (id, val) => { const el = $(id); if (el) el.value = val; };
+  v('setSiteName', settings.siteName || 'ঢং DHONG'); v('setThemeColor', settings.themeColor || '#d90f1f');
+  v('setLogoUrl', settings.logoUrl || ''); prevImg('logoPrev', settings.logoUrl || '');
+  v('setHeroAuto', settings.heroAuto || 'on');
+  v('setPromoOn', settings.promoOn || 'on'); v('setPromoSmall', settings.promoSmall != null ? settings.promoSmall : 'PREMIUM COLLECTION');
+  v('setPromoTitle', settings.promoTitle != null ? settings.promoTitle : 'স্টাইলের নতুন মাত্রা'); v('setPromoBtn', settings.promoBtn != null ? settings.promoBtn : 'আরও দেখুন →');
+  v('setPromoImg', settings.promoImg || ''); prevImg('promoPrev', settings.promoImg || '');
+  v('setDhaka', settings.dhakaFee || '70'); v('setOutsider', settings.outsiderFee || '130'); v('setThreshold', settings.freeThreshold || '3000');
+  v('setFirstOn', settings.firstDiscOn || 'on'); v('setFirstPct', settings.firstDiscPct || '10');
+  v('setWhatsapp', settings.whatsapp || ''); v('setPhone', settings.phone || '');
+  v('setTopBanner', settings.topBannerText || 'আপনার পছন্দ, আপনার ঠিকানায় ✨');
+  v('setTopBannerSub', settings.topBannerSubText || 'পছন্দের পণ্য অর্ডার করুন সহজেই — ঘরে বসেই।');
+  v('setHeroBg', settings.heroBg || '#17080c'); v('setTimerStatus', settings.timerStatus || 'show'); v('setTimerHours', settings.timerHours || '24');
+  v('setOfferEnd', toLocalInput(Number(settings.offerEnd) || 0));
+  v('setPixel', settings.fbPixelId || ''); v('setCloudName', settings.cloudName || ''); v('setCloudPreset', settings.cloudPreset || ''); v('setAddress', settings.address || ''); v('setEmail', settings.email || ''); v('setHours', settings.hours || '');
+  v('setFacebook', settings.facebook || ''); v('setInstagram', settings.instagram || ''); v('setYoutube', settings.youtube || ''); v('setTiktok', settings.tiktok || '');
+  v('setAbout', settings.aboutText || ''); v('setReturn', settings.returnPolicy || ''); v('setPrivacy', settings.privacyPolicy || ''); v('setFaq', settings.faqText || '');
+}
+function saveSettings(btn) {
+  const endVal = $('setOfferEnd').value;
+  const slides = heroSlides.map(s => ({ title: (s.title || '').trim(), sub: (s.sub || '').trim(), btn: (s.btn || '').trim(), img: (s.img || '').trim() })).filter(s => s.title || s.img);
+  const trust = trustItems.map(t => ({ icon: (t.icon || '').trim().slice(0, 4), text: (t.text || '').trim().slice(0, 60) }));
+  const payload = {
+    catImagesJson: JSON.stringify(catImgs), catOptsJson: JSON.stringify(Object.fromEntries(Object.entries(catOpts).filter(([k, o]) => o && (o.l1 || o.l2)))), catExtraJson: JSON.stringify(catExtra), heroSlidesJson: JSON.stringify(slides), trustJson: JSON.stringify(trust),
+    heroAuto: $('setHeroAuto').value, logoUrl: $('setLogoUrl').value.trim(),
+    promoOn: $('setPromoOn').value, promoSmall: $('setPromoSmall').value.trim(), promoTitle: $('setPromoTitle').value.trim(),
+    promoBtn: $('setPromoBtn').value.trim(), promoImg: $('setPromoImg').value.trim(),
+    firstDiscOn: $('setFirstOn').value, firstDiscPct: String(Math.min(90, Math.max(1, Number($('setFirstPct').value) || 10))),
+    siteName: $('setSiteName').value, themeColor: $('setThemeColor').value, dhakaFee: $('setDhaka').value,
+    outsiderFee: $('setOutsider').value, freeThreshold: $('setThreshold').value, whatsapp: $('setWhatsapp').value,
+    phone: $('setPhone').value, topBannerText: $('setTopBanner').value.trim(), topBannerSubText: $('setTopBannerSub').value.trim(), heroBg: $('setHeroBg').value,
+    timerStatus: $('setTimerStatus').value, timerHours: $('setTimerHours').value, offerEnd: endVal ? new Date(endVal).getTime() : 0,
+    fbPixelId: $('setPixel').value.replace(/\D/g, ''), cloudName: $('setCloudName').value.trim(), cloudPreset: $('setCloudPreset').value.trim(), address: $('setAddress').value.trim(), email: $('setEmail').value.trim(), hours: $('setHours').value.trim(),
+    facebook: $('setFacebook').value.trim(), instagram: $('setInstagram').value.trim(), youtube: $('setYoutube').value.trim(), tiktok: $('setTiktok').value.trim(),
+    aboutText: $('setAbout').value.trim(), returnPolicy: $('setReturn').value.trim(), privacyPolicy: $('setPrivacy').value.trim(), faqText: $('setFaq').value.trim()
+  };
+  const dataLen = [payload.heroSlidesJson, payload.logoUrl, payload.promoImg, payload.catImagesJson].filter(s => String(s).includes('data:image')).reduce((n, s) => n + s.length, 0);
+  if (dataLen > 350000) toast('⚠️ ছবি বেশি ভারী, সাইট ধীর হতে পারে। Settings-এ Cloudinary দিয়ে ছবি আবার আপলোড করুন।', true, 7000);
+  if (btn) btn.disabled = true;
+  db.ref('dhong_settings').update(payload).then(() => toast('✅ সংরক্ষণ হয়েছে')).catch(fail).finally(() => { if (btn) btn.disabled = false; });
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-save]'); if (b) saveSettings(b); });
+
+/* ---------- পণ্য ট্যাব ও মোবাইল মেনু ---------- */
+function prodTab(t) {
+  const f = t === 'form';
+  $('prodFormCard').style.display = f ? 'block' : 'none'; $('prodListCard').style.display = f ? 'none' : 'block';
+  $('tabForm').classList.toggle('on', f); $('tabList').classList.toggle('on', !f);
+}
+$('tabList').onclick = () => prodTab('list');
+$('tabForm').onclick = () => prodTab('form');
+function toggleMenu(open) { $('sidebar').classList.toggle('open', open); $('scrim').classList.toggle('show', open); }
+$('menuBtn').onclick = () => toggleMenu(!$('sidebar').classList.contains('open'));
+$('scrim').onclick = () => toggleMenu(false);
+
+/* ---------- API সংযোগ (অন্য ওয়েবসাইটের Key, শুধু অ্যাডমিন পড়তে পারে) ---------- */
+let integ = {}, integListening = false;
+function fillInteg() {
+  $('iName').value = integ.name || ''; $('iUrl').value = integ.url || ''; $('iKey').value = integ.key || '';
+  $('iToggle').classList.toggle('on', !!integ.on); $('iOnTxt').textContent = integ.on ? 'চালু' : 'বন্ধ';
+}
+function loadIntegrations() {
+  if (integListening) return; integListening = true;
+  db.ref('dhong_integrations/supplier').on('value', s => { integ = s.val() || {}; fillInteg(); }, e => { integListening = false; fail(e); });
+}
+$('iShow').onclick = () => { const k = $('iKey'); k.type = k.type === 'password' ? 'text' : 'password'; $('iShow').textContent = k.type === 'password' ? '👁️ দেখান' : '🙈 লুকান'; };
+$('iToggle').onclick = () => {
+  const on = !integ.on;
+  db.ref('dhong_integrations/supplier/on').set(on).then(() => toast(on ? '✅ চালু করা হয়েছে' : '⛔ বন্ধ করা হয়েছে')).catch(fail);
+};
+$('iSave').onclick = () => {
+  const url = $('iUrl').value.trim();
+  if (url && !/^https:\/\/[^\s]+$/i.test(url)) return toast('URL অবশ্যই https:// দিয়ে শুরু হতে হবে।', true);
+  db.ref('dhong_integrations/supplier').update({ name: $('iName').value.trim(), url, key: $('iKey').value.trim(), on: !!integ.on })
+    .then(() => toast('✅ সেভ হয়েছে')).catch(fail);
+};
+// Export a validated, minimal catalog snapshot for the isolated D1 staging importer.
+// This does not write to Firebase, Cloudflare, or any database.
+$('exportD1CatalogBtn').onclick = () => {
+  try {
+    if (!products.length) throw new Error('একটিও পণ্য লোড হয়নি।');
+    const rows = products.map((p, index) => {
+      const id = String(p.id ?? '').trim();
+      const title = String(p.name ?? '').trim();
+      const listedPrice = Number(p.price);
+      const oldPrice = Number(p.oldPrice);
+      const hasSale = Number.isSafeInteger(oldPrice) && oldPrice > listedPrice;
+      const price = hasSale ? oldPrice : listedPrice;
+      const sale_price = hasSale ? listedPrice : 0;
+      const rawVariants = p.variants
+        ? (Array.isArray(p.variants) ? p.variants : Object.values(p.variants))
+        : [];
+      const variants = rawVariants.filter(Boolean).map(v => ({
+        color: String(v.color ?? '').trim(),
+        size: String(v.size ?? '').trim(),
+        stock: Number(v.stock)
+      }));
+      const stock = variants.length
+        ? variants.reduce((sum, v) => sum + (Number.isSafeInteger(v.stock) && v.stock >= 0 ? v.stock : 0), 0)
+        : Number(p.stock);
+      if (!id || id.length > 100 || !title || title.length > 180 ||
+          !Number.isSafeInteger(price) || price < 0 ||
+          !Number.isSafeInteger(sale_price) || sale_price < 0 ||
+          !Number.isSafeInteger(stock) || stock < 0 ||
+          variants.some(v => !v.color || v.color.length > 40 || !v.size || v.size.length > 40 ||
+            !Number.isSafeInteger(v.stock) || v.stock < 0)) {
+        throw new Error('পণ্য #' + (index + 1) + ' এর ID, নাম, দাম বা স্টক যাচাই করা যায়নি।');
+      }
+      return { product_id: id, title, price, sale_price, stock, active: 1, variants };
+    });
+    const doc = { schema: 'dhong_catalog_v1', exported_at: new Date().toISOString(), products: rows };
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'dhong-catalog-staging.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    toast('✅ ' + rows.length + 'টি পণ্যের Staging Catalog JSON তৈরি হয়েছে। এটি এখনো কোনো সার্ভারে আপলোড হয়নি।');
+  } catch (err) {
+    console.error(err);
+    fail(err);
+  }
 };
 
 $('productForm').addEventListener('submit', async e => {
