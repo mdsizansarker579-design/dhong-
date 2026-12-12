@@ -43,3 +43,22 @@ The staging Worker also reserves inventory in D1. Its catalog stock must be reco
 ## Current outcome
 
 No production code, live website, production Worker, production D1 database, Firebase Rules, or real customer orders were changed by this review. No staging customer-order traffic should be enabled until the catalog and pricing rules are reconciled.
+
+## Latest verification (2026-12-12)
+
+- GitHub Actions run #52 completed successfully on commit `49dba2b88b8d0c3dbc4ab8f1cfd0949e32e317ab`.
+- The run passed HTML structure/duplicate-ID checks, inline JavaScript syntax checks, Worker unit tests, and the project checks.
+- The Admin Panel catalog export was reviewed against the current Firebase product model. Storefront products have no separate published/active field in the current model, and the storefront renders all records under `dhong_products`; the exporter therefore marks exported products active. This must be revisited if a product visibility/archive field is introduced.
+- The catalog importer validates IDs, prices, sale prices, stock, active flags, and variant uniqueness, and emits transactional D1 upserts. It has fixture-based automated tests; no live catalog has been imported.
+
+## Remaining release blockers (not safely automatable without owner input)
+
+- The production storefront still sends orders to the older production Worker without an idempotency key or trusted delivery-area data. The staging Worker contract is intentionally not wired into checkout because its current quote policy does not match the live Firebase checkout.
+- Staging checkout still needs exact parity for Dhaka/outside delivery, free-delivery threshold, and first-order discount eligibility, with server-side reconciled history.
+- The staging catalog still needs a fresh export from the authenticated Admin Panel and a dry-run comparison before import.
+- The D1 Admin API has not been connected to the Admin Panel; live Firebase order history remains the current operational view.
+- Firebase Rules and production Worker configuration still require a read-only export/review and an approved migration/rollback plan.
+- Pathao and Steadfast activation requires merchant credentials and provider-side setup. Do not paste secrets into chat or Git.
+- Actual net-profit reporting requires recorded product costs, courier costs, refunds/returns, and ad-spend allocation. Delivered-only filtering alone is not enough to calculate actual profit.
+
+No production deployment, branch merge, live Firebase write, production D1 write, real order mutation, courier booking, or campaign action was performed.
