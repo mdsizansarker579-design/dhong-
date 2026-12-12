@@ -59,6 +59,8 @@ test("delivery fees are calculated from the selected service area", () => {
   assert.equal(getDeliveryFee("outside_dhaka", { DELIVERY_FEE_OUTSIDE: "140" }), 140);
   assert.throws(() => getDeliveryFee("unknown"), /INVALID_DELIVERY_AREA/);
   assert.throws(() => getDeliveryFee("dhaka", { DELIVERY_FEE_DHAKA: "-1" }), /DELIVERY_FEE_NOT_CONFIGURED/);
+  assert.throws(() => getDeliveryFee("dhaka", { DELIVERY_FEE_DHAKA: "" }), /DELIVERY_FEE_NOT_CONFIGURED/);
+  assert.throws(() => getDeliveryFee("outside_dhaka", { DELIVERY_FEE_OUTSIDE: "   " }), /DELIVERY_FEE_NOT_CONFIGURED/);
 });
 
 test("health endpoint responds without a database", async () => {
