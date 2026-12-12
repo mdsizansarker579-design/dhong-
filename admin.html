@@ -2269,6 +2269,23 @@ window.sendAdminPasswordReset = async function(event) {
     output.textContent = 'Firebase Auth লোড হয়নি। ইন্টারনেট সংযোগ পরীক্ষা করে পেজ Refresh করুন।';
     return;
   }
+  try {
+    if (!firebase.apps || firebase.apps.length === 0) {
+      firebase.initializeApp({
+        apiKey: "AIzaSyBNQLZU6KiVHp6IcAh4G70Trf7ThTcuLqw",
+        authDomain: "dhong-c897d.firebaseapp.com",
+        projectId: "dhong-c897d",
+        storageBucket: "dhong-c897d.firebasestorage.app",
+        messagingSenderId: "14236976798",
+        appId: "1:14236976798:web:d8ae40a5add4a70b2a1d8f",
+        measurementId: "G-J2RC81D0WB"
+      });
+    }
+  } catch (initError) {
+    console.error('Firebase initialization error:', initError);
+    output.textContent = 'Firebase চালু করা যায়নি: ' + (initError.code || initError.message);
+    return;
+  }
   if (button) { button.disabled = true; button.textContent = 'ইমেইল পাঠানো হচ্ছে...'; }
   output.style.color = '#e5c77f';
   output.textContent = 'রিসেট ইমেইল পাঠানো হচ্ছে...';
