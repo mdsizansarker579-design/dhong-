@@ -36,8 +36,9 @@ function getDeliveryFee(deliveryArea, env = {}, subtotal = 0) {
 }
 function allowedOrigin(request, env) {
   const origin = request.headers.get("Origin") || "";
-  const allow = (env.ALLOWED_ORIGINS || "https://mdsizansarker579-design.github.io").split(",").map(x => x.trim());
-  return allow.includes(origin) ? origin : "";
+  const allow = (env.ALLOWED_ORIGINS || "https://mdsizansarker579-design.github.io,https://dhong-staging.pages.dev").split(",").map(x => x.trim());
+  const stagingPreview = /^https:\/\/[a-z0-9-]+\.dhong-staging\.pages\.dev$/.test(origin);
+  return allow.includes(origin) || stagingPreview ? origin : "";
 }
 function withCors(response, origin) {
   if (!origin) return response;
