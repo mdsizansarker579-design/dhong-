@@ -71,3 +71,22 @@ No production deployment, branch merge, live Firebase write, production D1 write
 - Unit tests cover both default fees, environment overrides, invalid areas, and invalid fee configuration.
 - This change is on the isolated branch only. The live storefront is not wired to this contract and Production Worker remains unchanged.
 - Free-delivery threshold and first-order discounts remain disabled in staging until the current Firebase settings and first-order history can be reconciled server-side.
+
+
+## Additional work and live staging inspection (2026-12-12)
+
+- Hardened delivery-fee environment configuration: empty or whitespace-only overrides are now rejected instead of being silently interpreted as BDT 0.
+- Added unit tests for empty and whitespace-only fee overrides. GitHub Actions run #58 passed.
+- Added a Firebase Authentication password-reset action to the Admin login screen. It sends the standard Firebase reset email to the entered admin email and reports a user-friendly result; no password or credential is stored by this feature. GitHub Actions run #59 passed HTML/JavaScript and project checks.
+- Read-only inspection of the isolated staging D1 database confirmed the required five tables exist. Current staging data is only one catalog product, one synthetic staging order, one active Admin API allowlist row, and no inventory reservation rows. This is not the real DHONG catalog or customer-order history.
+- The Admin Panel remains Firebase Realtime Database-backed for its live order view. The new D1 Admin API has not yet been wired into the Admin Panel or verified with the owner's real Firebase login.
+- Pathao integration is not present in the current Admin courier screen; the existing courier configuration screen is Steadfast-only. Provider integration cannot be activated without merchant accounts and API credentials, which must be entered as Cloudflare secrets rather than shared in chat.
+- The existing profit panel estimates delivered-order profit from a manually entered margin percentage. It does not yet calculate true net profit from per-product purchase cost, courier charge, returns/refunds, and allocated ad spend.
+
+## Updated verification state
+
+- Run #56: success (delivery-fee policy documentation).
+- Run #57: success (reject empty delivery-fee override).
+- Run #58: success (tests for empty/whitespace fee overrides).
+- Run #59: success (Admin Firebase password-reset UI).
+- All changes above remain on the isolated work branch. Production Pages, Production Worker, Production D1, Firebase Rules, and real customer orders remain untouched.
