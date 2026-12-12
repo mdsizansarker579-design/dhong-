@@ -4,6 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DHONG Admin Panel</title>
+<script>
+window.__dhongAdminScriptError = null;
+window.addEventListener('error', function (event) {
+  window.__dhongAdminScriptError = (event.message || 'JavaScript error') +
+    (event.filename ? ' | ' + event.filename.split('/').pop() : '') +
+    (event.lineno ? ' | line ' + event.lineno : '');
+});
+window.addEventListener('unhandledrejection', function (event) {
+  var reason = event.reason;
+  window.__dhongAdminScriptError = 'Unhandled Promise: ' + (reason && (reason.message || reason.code) || String(reason));
+});
+</script>
+
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -2331,7 +2344,7 @@ window.dhongAdminLogin = async function(event) {
     }
     if (typeof window.dhongStartAdminPanel !== 'function') {
       output.style.color = '#ff9b9f';
-      output.textContent = '❌ Admin Panel-এর মূল স্ক্রিপ্ট চালু হয়নি। পেজ Reload করে আবার চেষ্টা করুন।';
+      output.textContent = '❌ মূল স্ক্রিপ্ট চালু হয়নি। কারণ: ' + (window.__dhongAdminScriptError || 'অজানা JavaScript error') + '।';
       return;
     }
     window.dhongStartAdminPanel();
