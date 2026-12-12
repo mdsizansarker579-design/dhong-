@@ -442,6 +442,7 @@ td{padding:13px 12px}
     <input type="email" id="adminEmailInput" placeholder="📧 অ্যাডমিন ইমেইল" autocomplete="username" style="margin-bottom:8px">
     <input type="password" id="adminPassInput" placeholder="🔑 পাসওয়ার্ড" autocomplete="current-password">
     <button class="btn primary" id="loginBtn" style="width:100%;margin-top:12px;padding:12px">লগইন করুন</button>
+    <button type="button" id="forgotPasswordBtn" style="display:block;width:100%;margin-top:12px;background:none;border:0;color:#d8b66d;text-decoration:underline;cursor:pointer">পাসওয়ার্ড ভুলে গেছেন? রিসেট ইমেইল পাঠান</button>
     <div id="loginError" style="color:#c53030;font-size:12px;margin-top:10px;word-break:break-all"></div>
   </div>
 </div>
@@ -889,6 +890,31 @@ function doLogin() {
     .catch(() => { $('loginError').textContent = '❌ ইমেইল বা পাসওয়ার্ড ভুল!'; });
 }
 $('loginBtn').onclick = doLogin;
+$('forgotPasswordBtn').onclick = async () => {
+  const email = $('adminEmailInput').value.trim();
+  if (!email) {
+    $('loginError').style.color = '#ff9b9f';
+    $('loginError').textContent = 'প্রথমে আপনার অ্যাডমিন ইমেইল লিখুন।';
+    $('adminEmailInput').focus();
+    return;
+  }
+  try {
+    await auth.sendPasswordResetEmail(email);
+    $('loginError').style.color = '#82dfb2';
+    $('loginError').textContent = 'রিসেট ইমেইল পাঠানোর অনুরোধ সফল হয়েছে। Inbox ও Spam/Junk ফোল্ডার দেখুন।';
+  } catch (error) {
+    console.error('Password reset error:', error);
+    $('loginError').style.color = '#ff9b9f';
+    const messages = {
+      'auth/invalid-email': 'ইমেইল ঠিকানাটি সঠিক নয়।',
+      'auth/user-not-found': 'এই ইমেইলে অ্যাকাউন্ট পাওয়া যায়নি।',
+      'auth/too-many-requests': 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
+      'auth/unauthorized-continue-uri': 'Firebase-এ এই সাইটের ডোমেইন অনুমোদিত নয়।',
+      'auth/operation-not-allowed': 'Firebase Authentication-এ Email/Password সুবিধাটি চালু নেই।'
+    };
+    $('loginError').textContent = messages[error.code] || 'রিসেট ইমেইল পাঠানো যায়নি (' + (error.code || 'unknown') + ')। এই বার্তাটির স্ক্রিনশট পাঠান।';
+  }
+};
 ['adminEmailInput', 'adminPassInput'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); }));
 $('logoutBtn').onclick = () => auth.signOut();
 auth.onAuthStateChanged(async u => {
