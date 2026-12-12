@@ -1855,7 +1855,17 @@ function saveSettings(btn) {
     timerStatus: $('setTimerStatus').value, timerHours: $('setTimerHours').value, offerEnd: endVal ? new Date(endVal).getTime() : 0,
     fbPixelId: $('setPixel').value.replace(/\D/g, ''), cloudName: $('setCloudName').value.trim(), cloudPreset: $('setCloudPreset').value.trim(), address: $('setAddress').value.trim(), email: $('setEmail').value.trim(), hours: $('setHours').value.trim(),
     facebook: $('setFacebook').value.trim(), instagram: $('setInstagram').value.trim(), youtube: $('setYoutube').value.trim(), tiktok: $('setTiktok').value.trim(),
-    aboutText: $('setAbout').valfunction prodTab(t) {
+    aboutText: $('setAbout').value.trim(), returnPolicy: $('setReturn').value.trim(), privacyPolicy: $('setPrivacy').value.trim(), faqText: $('setFaq').value.trim()
+  };
+  const dataLen = [payload.heroSlidesJson, payload.logoUrl, payload.promoImg, payload.catImagesJson].filter(s => String(s).includes('data:image')).reduce((n, s) => n + s.length, 0);
+  if (dataLen > 350000) toast('⚠️ ছবি বেশি ভারী, সাইট ধীর হতে পারে। Settings-এ Cloudinary দিয়ে ছবি আবার আপলোড করুন।', true, 7000);
+  if (btn) btn.disabled = true;
+  db.ref('dhong_settings').update(payload).then(() => toast('✅ সংরক্ষণ হয়েছে')).catch(fail).finally(() => { if (btn) btn.disabled = false; });
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-save]'); if (b) saveSettings(b); });
+
+/* ---------- পণ্য ট্যাব ও মোবাইল মেনু ---------- */
+function prodTab(t) {
   const f = t === 'form', d1 = t === 'd1';
   $('prodFormCard').style.display = f ? 'block' : 'none';
   $('prodListCard').style.display = (!f && !d1) ? 'block' : 'none';
@@ -1950,20 +1960,6 @@ $('stagingCatalogRows').addEventListener('click', async e => {
     if (next) { next.disabled = false; next.textContent = 'সেভ'; }
   }
 });
-000) toast('⚠️ ছবি বেশি ভারী, সাইট ধীর হতে পারে। Settings-এ Cloudinary দিয়ে ছবি আবার আপলোড করুন।', true, 7000);
-  if (btn) btn.disabled = true;
-  db.ref('dhong_settings').update(payload).then(() => toast('✅ সংরক্ষণ হয়েছে')).catch(fail).finally(() => { if (btn) btn.disabled = false; });
-}
-document.addEventListener('click', e => { const b = e.target.closest('[data-save]'); if (b) saveSettings(b); });
-
-/* ---------- পণ্য ট্যাব ও মোবাইল মেনু ---------- */
-function prodTab(t) {
-  const f = t === 'form';
-  $('prodFormCard').style.display = f ? 'block' : 'none'; $('prodListCard').style.display = f ? 'none' : 'block';
-  $('tabForm').classList.toggle('on', f); $('tabList').classList.toggle('on', !f);
-}
-$('tabList').onclick = () => prodTab('list');
-$('tabForm').onclick = () => prodTab('form');
 function toggleMenu(open) { $('sidebar').classList.toggle('open', open); $('scrim').classList.toggle('show', open); }
 $('menuBtn').onclick = () => toggleMenu(!$('sidebar').classList.contains('open'));
 $('scrim').onclick = () => toggleMenu(false);
