@@ -20,8 +20,12 @@ function parseMoney(value) {
   const n = Number(value);
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
-function getDeliveryFee(deliveryArea, env = {}) {
+function getDeliveryFee(deliveryArea, env = {}, subtotal = 0) {
   if (deliveryArea !== "dhaka" && deliveryArea !== "outside_dhaka") throw new Error("INVALID_DELIVERY_AREA");
+  const threshold = env.FREE_DELIVERY_THRESHOLD === undefined || env.FREE_DELIVERY_THRESHOLD === null
+    ? 3000 : Number(env.FREE_DELIVERY_THRESHOLD);
+  if (!Number.isSafeInteger(threshold) || threshold < 0) throw new Error("FREE_DELIVERY_THRESHOLD_NOT_CONFIGURED");
+  if (threshold > 0 && Number(subtotal) >= threshold) return 0;
   const configured = deliveryArea === "dhaka" ? env.DELIVERY_FEE_DHAKA : env.DELIVERY_FEE_OUTSIDE;
   const fallback = deliveryArea === "dhaka" ? 70 : 130;
   const fee = configured === undefined || configured === null
@@ -411,7 +415,7 @@ async function handle(request, env) {
     return json({ error: e.message }, map[e.message] || 400);
   }
   let deliveryFee;
-  try { deliveryFee = getDeliveryFee(body?.delivery_area, env); }
+  try { deliveryFee = getDeliveryFee(body?.delivery_area, env, quote.subtotal); }
   catch (e) {
     const status = e.message === "INVALID_DELIVERY_AREA" ? 400 : 503;
     return json({ error: e.message }, status);
