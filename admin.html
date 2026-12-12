@@ -571,7 +571,16 @@ td{padding:13px 12px}
 <!-- পণ্য -->
 <section class="page" id="products">
   <div class="ph"><div class="ph-ic">📦</div><div><h2>পণ্য ও স্টক</h2><p>পণ্য যোগ, এডিট, ছবি ও ভেরিয়েন্ট</p></div></div>
-  <div class="tabs"><button class="on" id="tabList">📋 পণ্য তালিকা</button><button id="tabForm">➕ নতুন পণ্য / এডিট</button></div>
+  <div class="tabs"><button class="on" id="tabList">📋 পণ্য তালিকা</button><button id="tabForm">➕ নতুন পণ্য / এডিট</button><button id="tabD1Catalog">🛡️ Staging D1 ক্যাটালগ</button></div>
+
+  <div class="card" id="prodD1CatalogCard" style="display:none">
+    <div class="toolbar" style="justify-content:space-between">
+      <div><h3 class="section-title" style="margin:0">🛡️ Staging D1 পণ্য ক্যাটালগ</h3><div class="muted">এখানে পরিবর্তন শুধু Staging D1-এ হবে; লাইভ স্টোরের দাম বা স্টক বদলাবে না।</div></div>
+      <button class="btn ghost" id="stagingCatalogReload">🔄 আবার লোড করুন</button>
+    </div>
+    <div id="stagingCatalogStatus" class="muted" style="margin:12px 0">লোড করতে উপরের বাটনে চাপ দিন।</div>
+    <div class="table-wrap"><table><thead><tr><th>পণ্য</th><th>নিয়মিত দাম</th><th>অফার দাম</th><th>স্টক</th><th>সক্রিয়</th><th>আপডেট</th></tr></thead><tbody id="stagingCatalogRows"></tbody></table></div>
+  </div>
 
   <div class="card" id="prodFormCard" style="display:none">
     <h3 class="section-title" id="formTitle">➕ নতুন পণ্য যোগ করুন</h3>
@@ -1846,10 +1855,102 @@ function saveSettings(btn) {
     timerStatus: $('setTimerStatus').value, timerHours: $('setTimerHours').value, offerEnd: endVal ? new Date(endVal).getTime() : 0,
     fbPixelId: $('setPixel').value.replace(/\D/g, ''), cloudName: $('setCloudName').value.trim(), cloudPreset: $('setCloudPreset').value.trim(), address: $('setAddress').value.trim(), email: $('setEmail').value.trim(), hours: $('setHours').value.trim(),
     facebook: $('setFacebook').value.trim(), instagram: $('setInstagram').value.trim(), youtube: $('setYoutube').value.trim(), tiktok: $('setTiktok').value.trim(),
-    aboutText: $('setAbout').value.trim(), returnPolicy: $('setReturn').value.trim(), privacyPolicy: $('setPrivacy').value.trim(), faqText: $('setFaq').value.trim()
-  };
-  const dataLen = [payload.heroSlidesJson, payload.logoUrl, payload.promoImg, payload.catImagesJson].filter(s => String(s).includes('data:image')).reduce((n, s) => n + s.length, 0);
-  if (dataLen > 350000) toast('⚠️ ছবি বেশি ভারী, সাইট ধীর হতে পারে। Settings-এ Cloudinary দিয়ে ছবি আবার আপলোড করুন।', true, 7000);
+    aboutText: $('setAbout').valfunction prodTab(t) {
+  const f = t === 'form', d1 = t === 'd1';
+  $('prodFormCard').style.display = f ? 'block' : 'none';
+  $('prodListCard').style.display = (!f && !d1) ? 'block' : 'none';
+  $('prodD1CatalogCard').style.display = d1 ? 'block' : 'none';
+  $('tabForm').classList.toggle('on', f);
+  $('tabList').classList.toggle('on', !f && !d1);
+  $('tabD1Catalog').classList.toggle('on', d1);
+  if (d1 && !stagingCatalogLoaded) loadStagingCatalog();
+}
+$('tabList').onclick = () => prodTab('list');
+$('tabForm').onclick = () => prodTab('form');
+$('tabD1Catalog').onclick = () => prodTab('d1');
+
+const STAGING_D1_API = 'https://dhong-api-staging.mdsizansarker579.workers.dev';
+let stagingCatalog = [], stagingCatalogLoaded = false;
+async function stagingD1Request(path, options = {}) {
+  const user = firebase.auth().currentUser;
+  if (!user) throw new Error('প্রথমে Admin Panel-এ লগইন করুন।');
+  const token = await user.getIdToken();
+  const response = await fetch(STAGING_D1_API + path, {
+    method: options.method || 'GET',
+    headers: { 'Authorization': 'Bearer ' + token, ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+    cache: 'no-store'
+  });
+  let data = {};
+  try { data = await response.json(); } catch {}
+  if (!response.ok) {
+    const messages = {
+      ADMIN_AUTH_REQUIRED: 'লগইন সেশন পাওয়া যায়নি। আবার লগইন করুন।',
+      INVALID_ADMIN_TOKEN: 'লগইন টোকেন মেয়াদোত্তীর্ণ। আবার লগইন করুন।',
+      ADMIN_FORBIDDEN: 'এই অ্যাকাউন্টের Staging API অনুমতি নেই।',
+      CATALOG_UPDATE_CONFLICT: 'অন্য পরিবর্তন হয়েছে। তালিকা রিফ্রেশ করে আবার চেষ্টা করুন।'
+    };
+    throw new Error(messages[data.error] || data.error || 'Staging API অনুরোধ ব্যর্থ হয়েছে (' + response.status + ')');
+  }
+  return data;
+}
+function renderStagingCatalog() {
+  $('stagingCatalogRows').innerHTML = stagingCatalog.map(p => `<tr data-catalog-row="${esc(p.product_id)}">
+    <td><b>${esc(p.title)}</b><div class="muted">${esc(p.product_id)}</div></td>
+    <td><input type="number" min="0" step="1" data-cat-price value="${Number(p.price)}" style="width:105px"></td>
+    <td><input type="number" min="0" step="1" data-cat-sale value="${Number(p.sale_price)}" style="width:105px"></td>
+    <td><input type="number" min="0" max="1000000" step="1" data-cat-stock value="${Number(p.stock)}" style="width:85px"></td>
+    <td><input type="checkbox" data-cat-active ${Number(p.active) === 1 ? 'checked' : ''}></td>
+    <td><button class="btn sm primary" data-catalog-save="${esc(p.product_id)}">সেভ</button></td>
+  </tr>`).join('') || '<tr><td colspan="6">Staging D1-এ কোনো পণ্য পাওয়া যায়নি।</td></tr>';
+}
+async function loadStagingCatalog() {
+  $('stagingCatalogStatus').textContent = 'Staging D1 থেকে পণ্য লোড হচ্ছে...';
+  $('stagingCatalogReload').disabled = true;
+  try {
+    const data = await stagingD1Request('/api/admin/catalog');
+    stagingCatalog = Array.isArray(data.products) ? data.products : [];
+    stagingCatalogLoaded = true;
+    renderStagingCatalog();
+    $('stagingCatalogStatus').textContent = 'মোট ' + stagingCatalog.length + 'টি পণ্য • Staging D1 • শুধু পরীক্ষামূলক ডেটা';
+  } catch (error) {
+    $('stagingCatalogStatus').textContent = error.message;
+    toast('❌ ' + error.message, true, 6000);
+  } finally { $('stagingCatalogReload').disabled = false; }
+}
+$('stagingCatalogReload').onclick = loadStagingCatalog;
+$('stagingCatalogRows').addEventListener('click', async e => {
+  const button = e.target.closest('[data-catalog-save]');
+  if (!button) return;
+  const productId = button.dataset.catalogSave;
+  const row = button.closest('tr');
+  const product = stagingCatalog.find(p => String(p.product_id) === productId);
+  if (!product || !row) return;
+  const price = Number(row.querySelector('[data-cat-price]').value);
+  const salePrice = Number(row.querySelector('[data-cat-sale]').value);
+  const stock = Number(row.querySelector('[data-cat-stock]').value);
+  const active = row.querySelector('[data-cat-active]').checked;
+  if (![price, salePrice, stock].every(Number.isSafeInteger) || price < 0 || salePrice < 0 || salePrice > price || stock < 0 || stock > 1000000) {
+    return toast('দাম ও স্টক পূর্ণসংখ্যা দিন; অফার দাম নিয়মিত দামের বেশি হতে পারবে না।', true, 5000);
+  }
+  button.disabled = true; button.textContent = 'সেভ হচ্ছে...';
+  try {
+    const data = await stagingD1Request('/api/admin/catalog/' + encodeURIComponent(productId), {
+      method: 'PATCH',
+      body: { price, sale_price: salePrice, stock, active, expected_updated_at: product.updated_at }
+    });
+    stagingCatalog = stagingCatalog.map(p => String(p.product_id) === productId ? data.product : p);
+    renderStagingCatalog();
+    toast('✅ Staging D1-এ পণ্যের দাম/স্টক আপডেট হয়েছে।');
+  } catch (error) {
+    toast('❌ ' + error.message, true, 6000);
+    if (error.message.includes('অন্য পরিবর্তন')) await loadStagingCatalog();
+  } finally {
+    const next = $('stagingCatalogRows').querySelector('[data-catalog-save="' + CSS.escape(productId) + '"]');
+    if (next) { next.disabled = false; next.textContent = 'সেভ'; }
+  }
+});
+000) toast('⚠️ ছবি বেশি ভারী, সাইট ধীর হতে পারে। Settings-এ Cloudinary দিয়ে ছবি আবার আপলোড করুন।', true, 7000);
   if (btn) btn.disabled = true;
   db.ref('dhong_settings').update(payload).then(() => toast('✅ সংরক্ষণ হয়েছে')).catch(fail).finally(() => { if (btn) btn.disabled = false; });
 }
