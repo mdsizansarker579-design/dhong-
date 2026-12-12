@@ -96,3 +96,6 @@ jobs:
             count=$((count + 1))
           done
           echo "JavaScript syntax checks passed: $count inline scripts."
+
+      - name: Run Worker unit tests and project checks
+        run: npm run verify
