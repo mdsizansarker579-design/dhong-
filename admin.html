@@ -442,7 +442,7 @@ td{padding:13px 12px}
     <input type="email" id="adminEmailInput" placeholder="📧 অ্যাডমিন ইমেইল" autocomplete="username" style="margin-bottom:8px">
     <input type="password" id="adminPassInput" placeholder="🔑 পাসওয়ার্ড" autocomplete="current-password">
     <button class="btn primary" id="loginBtn" style="width:100%;margin-top:12px;padding:12px">লগইন করুন</button>
-    <button type="button" id="forgotPasswordBtn" style="display:block;width:100%;margin-top:12px;background:none;border:0;color:#d8b66d;text-decoration:underline;cursor:pointer">পাসওয়ার্ড ভুলে গেছেন? রিসেট ইমেইল পাঠান</button>
+    <button type="button" id="forgotPasswordBtn" onclick="window.sendAdminPasswordReset(event)" style="display:block;width:100%;margin-top:12px;background:none;border:0;color:#d8b66d;text-decoration:underline;cursor:pointer">পাসওয়ার্ড ভুলে গেছেন? রিসেট ইমেইল পাঠান</button>
     <div id="loginError" style="color:#c53030;font-size:12px;margin-top:10px;word-break:break-all"></div>
   </div>
 </div>
@@ -930,7 +930,7 @@ async function sendAdminPasswordReset(event) {
     button.style.opacity = '1';
   }
 }
-$('forgotPasswordBtn').addEventListener('click', sendAdminPasswordReset);
+window.sendAdminPasswordReset = sendAdminPasswordReset;
 ['adminEmailInput', 'adminPassInput'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); }));
 $('logoutBtn').onclick = () => auth.signOut();
 auth.onAuthStateChanged(async u => {
