@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dhong-premium-black-redesign
+      - dhong-safe-integration-work
   pull_request:
     branches:
       - main
