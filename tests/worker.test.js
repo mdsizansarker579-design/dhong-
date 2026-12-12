@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizePhone, quoteItems, handle } from "../worker.js";
+import { normalizePhone, quoteItems, getDeliveryFee, handle } from "../worker.js";
 
 test("normalizes Bangladesh phone numbers", () => {
   assert.equal(normalizePhone("+8801712345678"), "01712345678");
@@ -50,6 +50,15 @@ test("rejects insufficient stock and malformed quantities", async () => {
   });
   await assert.rejects(() => quoteItems(db, [{ id: "p1", qty: 3 }]), /INSUFFICIENT_STOCK/);
   await assert.rejects(() => quoteItems(db, [{ id: "p1", qty: 0 }]), /INVALID_ITEM/);
+});
+
+test("delivery fees are calculated from the selected service area", () => {
+  assert.equal(getDeliveryFee("dhaka"), 70);
+  assert.equal(getDeliveryFee("outside_dhaka"), 130);
+  assert.equal(getDeliveryFee("dhaka", { DELIVERY_FEE_DHAKA: "75" }), 75);
+  assert.equal(getDeliveryFee("outside_dhaka", { DELIVERY_FEE_OUTSIDE: "140" }), 140);
+  assert.throws(() => getDeliveryFee("unknown"), /INVALID_DELIVERY_AREA/);
+  assert.throws(() => getDeliveryFee("dhaka", { DELIVERY_FEE_DHAKA: "-1" }), /DELIVERY_FEE_NOT_CONFIGURED/);
 });
 
 test("health endpoint responds without a database", async () => {
