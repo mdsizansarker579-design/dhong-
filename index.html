@@ -755,31 +755,41 @@ async function saveOrder(order, firstHash) {
   if (firstHash) up['dhong_firstorder/' + firstHash] = true;
   await db.ref().update(up);
 
-  // Send the saved order to DHONG API for D1 storage and server-side Meta Purchase.
-  // Firebase remains the primary order save; API failure must not block checkout.
-  try {
-    const cookieMap = Object.fromEntries(document.cookie.split(';').map(part => {
-      const idx = part.indexOf('=');
-      return idx < 0 ? [part.trim(), ''] : [part.slice(0, idx).trim(), decodeURIComponent(part.slice(idx + 1).trim())];
-    }));
-    const apiResponse = await fetch('https://dhong-api.mdsizansarker579.workers.dev/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: order.customer_name,
-        phone: order.phone,
-        address: order.address,
-        items: JSON.parse(order.items_json || '[]'),
-        total: Number(order.total) || 0,
-        event_id: 'DH-' + order.id,
-        event_source_url: location.href,
-        fbp: cookieMap._fbp || '',
-        fbc: cookieMap._fbc || ''
-      })
-    });
-    if (!apiResponse.ok) console.warn('DHONG API order sync failed:', apiResponse.status);
-  } catch (apiError) {
-    console.warn('DHONG API order sync unavailable:', apiError);
+  // Secure D1 shadow-sync on the isolated staging Worker.
+  // Firebase remains the primary customer order store until full parity is proven.
+  // The server currently keeps discounts disabled; never shadow-sync a discounted
+  // order until an equivalent server-side discount ruleset has been approved.
+  if (Number(order.discount || 0) === 0) {
+    try {
+      const apiItems = JSON.parse(order.items_json || '[]').map(item => ({
+        product_id: String(item.product_id || ''),
+        quantity: Number(item.quantity) || 1,
+        color: item.color || 'Standard',
+        size: item.size || 'Free Size'
+      }));
+      const apiResponse = await fetch('https://dhong-api-staging.mdsizansarker579.workers.dev/api/orders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': 'DHONG_' + k
+        },
+        body: JSON.stringify({
+          name: order.customer_name,
+          phone: order.phone,
+          address: order.address,
+          items: apiItems,
+          delivery_area: order.delivery_area === 'Dhaka' ? 'dhaka' : 'outside_dhaka'
+        })
+      });
+      if (!apiResponse.ok) {
+        const detail = await apiResponse.json().catch(() => ({}));
+        console.warn('DHONG staging API order sync failed:', apiResponse.status, detail.error || '');
+      }
+    } catch (apiError) {
+      console.warn('DHONG staging API order sync unavailable:', apiError);
+    }
+  } else {
+    console.warn('DHONG staging API sync skipped: server-side discount rules are not enabled.');
   }
 }
 
