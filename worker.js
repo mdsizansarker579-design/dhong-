@@ -20,6 +20,14 @@ function parseMoney(value) {
   const n = Number(value);
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
+function getDeliveryFee(deliveryArea, env = {}) {
+  if (deliveryArea !== "dhaka" && deliveryArea !== "outside_dhaka") throw new Error("INVALID_DELIVERY_AREA");
+  const configured = deliveryArea === "dhaka" ? env.DELIVERY_FEE_DHAKA : env.DELIVERY_FEE_OUTSIDE;
+  const fallback = deliveryArea === "dhaka" ? 70 : 130;
+  const fee = Number(configured ?? fallback);
+  if (!Number.isSafeInteger(fee) || fee < 0) throw new Error("DELIVERY_FEE_NOT_CONFIGURED");
+  return fee;
+}
 function allowedOrigin(request, env) {
   const origin = request.headers.get("Origin") || "";
   const allow = (env.ALLOWED_ORIGINS || "https://mdsizansarker579-design.github.io").split(",").map(x => x.trim());
@@ -360,8 +368,12 @@ async function handle(request, env) {
       INVALID_CATALOG_PRICE:503, INVALID_CATALOG_VARIANTS:503, VARIANT_UNAVAILABLE:409, INSUFFICIENT_VARIANT_STOCK:409, TOTAL_OVERFLOW:400 };
     return json({ error: e.message }, map[e.message] || 400);
   }
-  const deliveryFee = Number(env.DELIVERY_FEE_DEFAULT ?? 130);
-  if (!Number.isSafeInteger(deliveryFee) || deliveryFee < 0) return json({ error: "DELIVERY_FEE_NOT_CONFIGURED" }, 503);
+  let deliveryFee;
+  try { deliveryFee = getDeliveryFee(body?.delivery_area, env); }
+  catch (e) {
+    const status = e.message === "INVALID_DELIVERY_AREA" ? 400 : 503;
+    return json({ error: e.message }, status);
+  }
   // The server calculates totals and atomically reserves product + selected variant stock.
   // Discounts remain disabled until a separately reviewed server-side ruleset exists.
   const total = quote.subtotal + deliveryFee;
@@ -398,4 +410,4 @@ export default {
     return withCors(response, origin);
   }
 };
-export { normalizePhone, quoteItems, handle };
+export { normalizePhone, quoteItems, getDeliveryFee, handle };
