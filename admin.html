@@ -606,7 +606,8 @@ td{padding:13px 12px}
 
   <div class="card" id="prodListCard">
     <div class="toolbar"><button class="btn ghost" id="migrateBtn">☁️ পুরনো ছবি Cloudinary-তে সরান</button>
-      <button class="btn ghost" id="feedBtn">📤 Meta ক্যাটালগ ফিড (CSV)</button></div>
+      <button class="btn ghost" id="feedBtn">📤 Meta ক্যাটালগ ফিড (CSV)</button>
+      <button class="btn ghost" id="exportD1CatalogBtn">🛡️ নিরাপদ API ক্যাটালগ (JSON)</button></div>
     <div id="productList"></div>
   </div>
 </section>
@@ -1451,6 +1452,55 @@ $('feedBtn').onclick = () => {
   a.download = 'dhong-meta-catalog.csv';
   a.click(); URL.revokeObjectURL(a.href);
   toast('✅ ' + r.count + 'টি পণ্যের ফিড ডাউনলোড হয়েছে' + (r.skipped ? ' (' + r.skipped + 'টি ছবির লিংক না থাকায় বাদ)' : ''));
+};
+
+// Export a validated, minimal catalog snapshot for the isolated D1 staging importer.
+// This does not write to Firebase, Cloudflare, or any database.
+$('exportD1CatalogBtn').onclick = () => {
+  try {
+    if (!products.length) throw new Error('একটিও পণ্য লোড হয়নি।');
+    const rows = products.map((p, index) => {
+      const id = String(p.id ?? '').trim();
+      const title = String(p.name ?? '').trim();
+      const listedPrice = Number(p.price);
+      const oldPrice = Number(p.oldPrice);
+      const hasSale = Number.isSafeInteger(oldPrice) && oldPrice > listedPrice;
+      const price = hasSale ? oldPrice : listedPrice;
+      const sale_price = hasSale ? listedPrice : 0;
+      const rawVariants = p.variants
+        ? (Array.isArray(p.variants) ? p.variants : Object.values(p.variants))
+        : [];
+      const variants = rawVariants.filter(Boolean).map(v => ({
+        color: String(v.color ?? '').trim(),
+        size: String(v.size ?? '').trim(),
+        stock: Number(v.stock)
+      }));
+      const stock = variants.length
+        ? variants.reduce((sum, v) => sum + (Number.isSafeInteger(v.stock) && v.stock >= 0 ? v.stock : 0), 0)
+        : Number(p.stock);
+      if (!id || id.length > 100 || !title || title.length > 180 ||
+          !Number.isSafeInteger(price) || price < 0 ||
+          !Number.isSafeInteger(sale_price) || sale_price < 0 ||
+          !Number.isSafeInteger(stock) || stock < 0 ||
+          variants.some(v => !v.color || v.color.length > 40 || !v.size || v.size.length > 40 ||
+            !Number.isSafeInteger(v.stock) || v.stock < 0)) {
+        throw new Error('পণ্য #' + (index + 1) + ' এর ID, নাম, দাম বা স্টক যাচাই করা যায়নি।');
+      }
+      return { product_id: id, title, price, sale_price, stock, active: 1, variants };
+    });
+    const doc = { schema: 'dhong_catalog_v1', exported_at: new Date().toISOString(), products: rows };
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'dhong-catalog-staging.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    toast('✅ ' + rows.length + 'টি পণ্যের Staging Catalog JSON তৈরি হয়েছে। এটি এখনো কোনো সার্ভারে আপলোড হয়নি।');
+  } catch (err) {
+    console.error(err);
+    fail(err);
+  }
 };
 
 $('productForm').addEventListener('submit', async e => {
