@@ -24,7 +24,9 @@ function getDeliveryFee(deliveryArea, env = {}) {
   if (deliveryArea !== "dhaka" && deliveryArea !== "outside_dhaka") throw new Error("INVALID_DELIVERY_AREA");
   const configured = deliveryArea === "dhaka" ? env.DELIVERY_FEE_DHAKA : env.DELIVERY_FEE_OUTSIDE;
   const fallback = deliveryArea === "dhaka" ? 70 : 130;
-  const fee = Number(configured ?? fallback);
+  const fee = configured === undefined || configured === null
+    ? fallback
+    : (typeof configured === "string" && configured.trim() === "" ? NaN : Number(configured));
   if (!Number.isSafeInteger(fee) || fee < 0) throw new Error("DELIVERY_FEE_NOT_CONFIGURED");
   return fee;
 }
