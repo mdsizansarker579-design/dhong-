@@ -750,25 +750,30 @@ async function saveOrder(order, firstHash) {
       color: item.color || 'Standard',
       size: item.size || 'Free Size'
     }));
+    const apiPayload = {
+      name: order.customer_name,
+      phone: order.phone,
+      address: order.address,
+      items: apiItems,
+      delivery_area: order.delivery_area === 'Dhaka' ? 'dhaka' : 'outside_dhaka'
+    };
+    const fingerprint = JSON.stringify(apiPayload);
+    let pending = null;
+    try { pending = JSON.parse(sessionStorage.getItem('dhong_staging_pending_order') || 'null'); } catch (e) {}
+    const idempotencyKey = pending && pending.fingerprint === fingerprint
+      ? pending.key : 'DHONG_' + crypto.randomUUID().replace(/-/g, '');
+    try { sessionStorage.setItem('dhong_staging_pending_order', JSON.stringify({ fingerprint, key: idempotencyKey })); } catch (e) {}
     const apiResponse = await fetch('https://dhong-api-staging.mdsizansarker579.workers.dev/api/orders', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': 'DHONG_' + crypto.randomUUID().replace(/-/g, '')
-      },
-      body: JSON.stringify({
-        name: order.customer_name,
-        phone: order.phone,
-        address: order.address,
-        items: apiItems,
-        delivery_area: order.delivery_area === 'Dhaka' ? 'dhaka' : 'outside_dhaka'
-      })
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(apiPayload)
     });
     const apiResult = await apiResponse.json().catch(() => ({}));
     if (!apiResponse.ok || !apiResult.ok) {
       throw new Error('STAGING_API_' + apiResponse.status + '_' + (apiResult.error || 'ORDER_SYNC_FAILED'));
     }
-    order.id = apiResult.order?.id || order.id;
+    try { sessionStorage.removeItem('dhong_staging_pending_order'); } catch (e) {}
+    order.id = apiResult.order?.id || apiResult.order?.order_id || order.id;
     order.total = Number(apiResult.order?.total ?? order.total);
     order.discount = 0;
     order.delivery_fee = Number(apiResult.order?.delivery_fee ?? order.delivery_fee);
