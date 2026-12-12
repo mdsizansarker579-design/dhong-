@@ -62,3 +62,12 @@ No production code, live website, production Worker, production D1 database, Fir
 - Actual net-profit reporting requires recorded product costs, courier costs, refunds/returns, and ad-spend allocation. Delivered-only filtering alone is not enough to calculate actual profit.
 
 No production deployment, branch merge, live Firebase write, production D1 write, real order mutation, courier booking, or campaign action was performed.
+
+## Staging delivery-fee policy update (2026-12-12)
+
+- The isolated Worker now requires an explicit `delivery_area` value of `dhaka` or `outside_dhaka` for checkout requests.
+- Server-side fees default to the owner-confirmed values: Dhaka ৳70 and outside Dhaka ৳130. Optional Worker environment overrides are validated as non-negative whole BDT amounts.
+- Unknown/missing delivery areas are rejected rather than silently charging the wrong fee.
+- Unit tests cover both default fees, environment overrides, invalid areas, and invalid fee configuration.
+- This change is on the isolated branch only. The live storefront is not wired to this contract and Production Worker remains unchanged.
+- Free-delivery threshold and first-order discounts remain disabled in staging until the current Firebase settings and first-order history can be reconciled server-side.
