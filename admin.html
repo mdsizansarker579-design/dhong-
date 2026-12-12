@@ -2250,5 +2250,48 @@ $('iSave').onclick = () => {
     .then(() => toast('✅ সেভ হয়েছে')).catch(fail);
 };
 </script>
+<script>
+/* Password reset is intentionally independent of the Admin Panel's main script. */
+window.sendAdminPasswordReset = async function(event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  var emailInput = document.getElementById('adminEmailInput');
+  var output = document.getElementById('loginError');
+  var button = document.getElementById('forgotPasswordBtn');
+  if (!emailInput || !output) return;
+  var email = emailInput.value.trim();
+  output.style.color = '#ff9b9f';
+  if (!email) {
+    output.textContent = 'প্রথমে আপনার অ্যাডমিন ইমেইল লিখুন।';
+    emailInput.focus();
+    return;
+  }
+  if (!window.firebase || !firebase.auth) {
+    output.textContent = 'Firebase Auth লোড হয়নি। ইন্টারনেট সংযোগ পরীক্ষা করে পেজ Refresh করুন।';
+    return;
+  }
+  if (button) { button.disabled = true; button.textContent = 'ইমেইল পাঠানো হচ্ছে...'; }
+  output.style.color = '#e5c77f';
+  output.textContent = 'রিসেট ইমেইল পাঠানো হচ্ছে...';
+  try {
+    await firebase.auth().sendPasswordResetEmail(email);
+    output.style.color = '#82dfb2';
+    output.textContent = 'রিসেট ইমেইল পাঠানোর অনুরোধ সফল হয়েছে। Inbox ও Spam/Junk ফোল্ডার দেখুন।';
+  } catch (error) {
+    console.error('Standalone password reset error:', error);
+    output.style.color = '#ff9b9f';
+    var messages = {
+      'auth/invalid-email': 'ইমেইল ঠিকানাটি সঠিক নয়।',
+      'auth/user-not-found': 'এই ইমেইলে অ্যাকাউন্ট পাওয়া যায়নি।',
+      'auth/too-many-requests': 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
+      'auth/unauthorized-continue-uri': 'Firebase-এ এই সাইটের ডোমেইন অনুমোদিত নয়।',
+      'auth/operation-not-allowed': 'Firebase Authentication-এ Email/Password সুবিধাটি চালু নেই।',
+      'auth/network-request-failed': 'ইন্টারনেট বা Firebase সংযোগে সমস্যা হয়েছে।'
+    };
+    output.textContent = messages[error.code] || 'রিসেট পাঠানো যায়নি: ' + (error.code || error.message || 'অজানা সমস্যা');
+  } finally {
+    if (button) { button.disabled = false; button.textContent = 'পাসওয়ার্ড ভুলে গেছেন? রিসেট ইমেইল পাঠান'; }
+  }
+};
+</script>
 </body>
 </html>
