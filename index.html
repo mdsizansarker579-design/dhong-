@@ -707,7 +707,7 @@ function getUtm() {
   return null;
 }
 captureUtm();
-const isDhongStagingSite = /(^|\\.)dhong-staging\\.pages\\.dev$/.test(location.hostname);
+const isDhongStagingSite = /(^|\.)dhong-staging\.pages\.dev$/.test(location.hostname);
 let pixelId = null;
 function loadPixel() {
   if (isDhongStagingSite) return;
