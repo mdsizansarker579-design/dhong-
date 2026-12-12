@@ -1845,8 +1845,11 @@ $('exportD1CatalogBtn').onclick = () => {
     const a = document.createElement('a');
     a.href = url;
     a.download = 'dhong-catalog-staging.json';
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
     toast('✅ ' + rows.length + 'টি পণ্যের Staging Catalog JSON তৈরি হয়েছে। এটি এখনো কোনো সার্ভারে আপলোড হয়নি।');
   } catch (err) {
     console.error(err);
