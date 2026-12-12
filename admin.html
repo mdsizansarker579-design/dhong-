@@ -441,7 +441,7 @@ td{padding:13px 12px}
     <p class="muted" style="margin:0 0 18px">প্যানেলে প্রবেশ করতে ইমেইল ও পাসওয়ার্ড দিন</p>
     <input type="email" id="adminEmailInput" placeholder="📧 অ্যাডমিন ইমেইল" autocomplete="username" style="margin-bottom:8px">
     <input type="password" id="adminPassInput" placeholder="🔑 পাসওয়ার্ড" autocomplete="current-password">
-    <button class="btn primary" id="loginBtn" style="width:100%;margin-top:12px;padding:12px">লগইন করুন</button>
+    <button type="button" class="btn primary" id="loginBtn" onclick="window.dhongAdminLogin(event)" style="width:100%;margin-top:12px;padding:12px">লগইন করুন</button>
     <button type="button" id="forgotPasswordBtn" onclick="window.sendAdminPasswordReset(event)" style="display:block;width:100%;margin-top:12px;background:none;border:0;color:#d8b66d;text-decoration:underline;cursor:pointer">পাসওয়ার্ড ভুলে গেছেন? রিসেট ইমেইল পাঠান</button>
     <div id="loginError" style="color:#c53030;font-size:12px;margin-top:10px;word-break:break-all"></div>
   </div>
@@ -2252,6 +2252,57 @@ $('iSave').onclick = () => {
 </script>
 <script>
 /* Password reset is intentionally independent of the Admin Panel's main script. */
+window.dhongAdminLogin = async function(event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  var emailInput = document.getElementById('adminEmailInput');
+  var passInput = document.getElementById('adminPassInput');
+  var output = document.getElementById('loginError');
+  var button = document.getElementById('loginBtn');
+  if (!emailInput || !passInput || !output) return;
+  var email = emailInput.value.trim();
+  var password = passInput.value;
+  output.style.color = '#ff9b9f';
+  if (!email || !password) {
+    output.textContent = 'অ্যাডমিন ইমেইল ও নতুন পাসওয়ার্ড—দুটিই লিখুন।';
+    (!email ? emailInput : passInput).focus();
+    return;
+  }
+  try {
+    if (!window.firebase || !firebase.auth) throw new Error('Firebase Auth SDK লোড হয়নি।');
+    if (!firebase.apps || firebase.apps.length === 0) {
+      firebase.initializeApp({
+        apiKey: "AIzaSyBNQLZU6KiVHp6IcAh4G70Trf7ThTcuLqw",
+        authDomain: "dhong-c897d.firebaseapp.com",
+        projectId: "dhong-c897d",
+        storageBucket: "dhong-c897d.firebasestorage.app",
+        messagingSenderId: "14236976798",
+        appId: "1:14236976798:web:d8ae40a5add4a70b2a1d8f",
+        measurementId: "G-J2RC81D0WB"
+      });
+    }
+    if (button) { button.disabled = true; button.textContent = 'লগইন হচ্ছে...'; }
+    output.style.color = '#e5c77f';
+    output.textContent = 'Firebase-এ লগইন যাচাই হচ্ছে...';
+    await firebase.auth().signInWithEmailAndPassword(email, password);
+    output.style.color = '#82dfb2';
+    output.textContent = 'লগইন সফল। অ্যাডমিন অনুমতি যাচাই হচ্ছে...';
+  } catch (error) {
+    console.error('DHONG admin login error:', error);
+    output.style.color = '#ff9b9f';
+    var messages = {
+      'auth/invalid-email': 'ইমেইল ঠিকানাটি সঠিক নয়।',
+      'auth/user-not-found': 'এই ইমেইলে Firebase অ্যাকাউন্ট পাওয়া যায়নি।',
+      'auth/wrong-password': 'পাসওয়ার্ড সঠিক নয়। রিসেট করা নতুন পাসওয়ার্ডটি দিন।',
+      'auth/invalid-credential': 'ইমেইল বা নতুন পাসওয়ার্ড সঠিক নয়।',
+      'auth/too-many-requests': 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
+      'auth/network-request-failed': 'ইন্টারনেট বা Firebase সংযোগে সমস্যা হয়েছে।',
+      'auth/user-disabled': 'এই Firebase অ্যাকাউন্টটি নিষ্ক্রিয়।'
+    };
+    output.textContent = messages[error.code] || 'লগইন করা যায়নি: ' + (error.code || error.message || 'অজানা সমস্যা');
+  } finally {
+    if (button) { button.disabled = false; button.textContent = 'লগইন করুন'; }
+  }
+};
 window.sendAdminPasswordReset = async function(event) {
   if (event) { event.preventDefault(); event.stopPropagation(); }
   var emailInput = document.getElementById('adminEmailInput');
