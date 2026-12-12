@@ -707,8 +707,10 @@ function getUtm() {
   return null;
 }
 captureUtm();
+const isDhongStagingSite = /(^|\\.)dhong-staging\\.pages\\.dev$/.test(location.hostname);
 let pixelId = null;
 function loadPixel() {
+  if (isDhongStagingSite) return;
   const id = String(settings.fbPixelId || '').replace(/\D/g, '');
   if (!id || pixelId === id) return;
   pixelId = id;
@@ -716,6 +718,7 @@ function loadPixel() {
   fbq('init', id); fbq('track', 'PageView');
 }
 function track(ev, data, eventID) {
+  if (isDhongStagingSite) return;
   try { if (window.fbq) { eventID ? fbq('track', ev, data || {}, { eventID: eventID }) : fbq('track', ev, data || {}); } } catch (e) {}
 }
 
@@ -739,6 +742,40 @@ async function checkFirst(phone) {
   catch (e) { return { h, eligible: false }; }
 }
 async function saveOrder(order, firstHash) {
+  if (isDhongStagingSite) {
+    if (Number(order.discount || 0) !== 0) throw new Error('STAGING_DISCOUNT_UNSUPPORTED');
+    const apiItems = JSON.parse(order.items_json || '[]').map(item => ({
+      product_id: String(item.product_id || ''),
+      quantity: Number(item.quantity) || 1,
+      color: item.color || 'Standard',
+      size: item.size || 'Free Size'
+    }));
+    const apiResponse = await fetch('https://dhong-api-staging.mdsizansarker579.workers.dev/api/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'DHONG_' + crypto.randomUUID().replace(/-/g, '')
+      },
+      body: JSON.stringify({
+        name: order.customer_name,
+        phone: order.phone,
+        address: order.address,
+        items: apiItems,
+        delivery_area: order.delivery_area === 'Dhaka' ? 'dhaka' : 'outside_dhaka'
+      })
+    });
+    const apiResult = await apiResponse.json().catch(() => ({}));
+    if (!apiResponse.ok || !apiResult.ok) {
+      throw new Error('STAGING_API_' + apiResponse.status + '_' + (apiResult.error || 'ORDER_SYNC_FAILED'));
+    }
+    order.id = apiResult.order?.id || order.id;
+    order.total = Number(apiResult.order?.total ?? order.total);
+    order.discount = 0;
+    order.delivery_fee = Number(apiResult.order?.delivery_fee ?? order.delivery_fee);
+    order.status = apiResult.order?.status || 'Pending';
+    order.created_at = apiResult.order?.created_at || order.created_at;
+    return;
+  }
   const utm = getUtm(); if (utm) order.utm = utm;
   for (let i = 0; ; i++) {
     try {
@@ -818,7 +855,7 @@ let settings = {
   firstDiscOn: "on", firstDiscPct: "10"
 };
 // প্রথম অর্ডারের ছাড় (অ্যাডমিন সেটিংস থেকে চালু/বন্ধ ও শতাংশ)
-const discPct = () => settings.firstDiscOn === 'off' ? 0 : Math.min(90, Math.max(0, Number(settings.firstDiscPct) || 0));
+const discPct = () => isDhongStagingSite || settings.firstDiscOn === 'off' ? 0 : Math.min(90, Math.max(0, Number(settings.firstDiscPct) || 0));
 const discOf = sub => Math.round(sub * discPct() / 100);
 const refAffId = getUrlParameter('ref');
 if (refAffId) localStorage.setItem('dhong_ref_id', refAffId.replace(/[^a-zA-Z0-9_]/g, ''));
