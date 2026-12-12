@@ -935,15 +935,36 @@ window.sendAdminPasswordReset = sendAdminPasswordReset;
 $('logoutBtn').onclick = () => auth.signOut();
 auth.onAuthStateChanged(async u => {
   if (u) {
-    let ok = false;
-    try { ok = (await db.ref('dhong_admins/' + u.uid).once('value')).val() === true; } catch (e) {}
-    if (!ok) {
-      $('loginError').textContent = '❌ এই অ্যাকাউন্টের অ্যাডমিন অনুমতি নেই। আপনার UID: ' + u.uid + ' (Firebase-এ dhong_admins/' + u.uid + ' = true বসান)';
-      auth.signOut(); return;
+    const output = $('loginError');
+    output.style.color = '#ff9b9f';
+    output.textContent = 'লগইন সফল। Firebase-এ অ্যাডমিন অনুমতি যাচাই হচ্ছে...';
+    let snap;
+    let timeoutId;
+    try {
+      const read = db.ref('dhong_admins/' + u.uid).once('value');
+      const timeout = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('অ্যাডমিন অনুমতি যাচাই করতে ১৫ সেকেন্ডের বেশি সময় লাগছে।')), 15000);
+      });
+      snap = await Promise.race([read, timeout]);
+    } catch (e) {
+      console.error('DHONG admin permission check failed:', e);
+      output.textContent = '❌ Firebase Database থেকে অ্যাডমিন অনুমতি যাচাই করা যায়নি: ' + (e.code || e.message || 'Unknown error') + '। ইন্টারনেট ও Firebase Database সংযোগ পরীক্ষা করে পেজ Reload করুন।';
+      return;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
-    $('loginModal').style.display = 'none'; $('loginError').textContent = '';
+    if (snap.val() !== true) {
+      output.textContent = '❌ এই অ্যাকাউন্টে অ্যাডমিন অনুমতি নেই। আপনার UID: ' + u.uid + ' (Firebase-এ dhong_admins/' + u.uid + ' = true থাকতে হবে)';
+      await auth.signOut(); return;
+    }
+    output.style.color = '#8fe0a4';
+    output.textContent = '';
+    $('loginModal').style.display = 'none';
     if (!started) { started = true; startListeners(); }
-  } else { $('loginModal').style.display = 'flex'; if (started) location.reload(); }
+  } else {
+    $('loginModal').style.display = 'flex';
+    if (started) location.reload();
+  }
 });
 
 /* ---------- Moderators ---------- */
