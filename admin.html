@@ -2170,19 +2170,13 @@ async function loadProductionD1Orders() {
   status.textContent = 'Production D1 থেকে অর্ডার লোড হচ্ছে...';
   button.disabled = true;
   try {
-    const filter = $('productionD1OrderStatus').value;
-    const search = $('productionD1OrderSearch').value.trim();
     const params = new URLSearchParams({ limit: '100', page: '1' });
-    if (filter) params.set('status', filter);
-    if (search) params.set('q', search);
     const data = await productionD1Request('/api/admin/orders?' + params.toString());
     const total = Number(data.total || (Array.isArray(data.orders) ? data.orders.length : 0));
     const allOrders = Array.isArray(data.orders) ? data.orders.slice() : [];
     const pages = Math.min(100, Math.ceil(total / 100));
     for (let page = 2; page <= pages; page++) {
       const nextParams = new URLSearchParams({ limit: '100', page: String(page) });
-      if (filter) nextParams.set('status', filter);
-      if (search) nextParams.set('q', search);
       const next = await productionD1Request('/api/admin/orders?' + nextParams.toString());
       if (Array.isArray(next.orders)) allOrders.push(...next.orders);
     }
