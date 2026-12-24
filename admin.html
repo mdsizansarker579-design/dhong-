@@ -660,13 +660,16 @@ td{padding:13px 12px}
 
 <!-- প্রফিট -->
 <section class="page" id="profit">
-  <div class="ph"><div class="ph-ic">💰</div><div><h2>প্রফিট রিপোর্ট</h2><p>বিক্রির ওপর আনুমানিক লাভ</p></div></div>
+  <div class="ph"><div class="ph-ic">💰</div><div><h2>প্রফিট রিপোর্ট</h2><p>D1-এর অর্ডার থেকে ডেলিভারি সম্পন্ন বিক্রি ও আনুমানিক লাভ</p></div></div>
   <div class="card">
-    <div class="field-group" style="max-width:260px">📈 প্রফিট মার্জিন (%) <input type="number" id="profitMargin" min="0" max="100" value="35"></div>
+    <p id="profitReportStatus" class="muted" style="margin-top:0">Production D1 রিপোর্ট লোড হচ্ছে...</p>
+    <div class="field-group" style="max-width:260px">📈 আনুমানিক লাভের মার্জিন (%) <input type="number" id="profitMargin" min="0" max="100" value="35"></div>
     <div class="grid" style="margin:0">
-      <div class="card stat-card" style="margin:0"><div class="stat-ic" style="background:#eef0ff">💵</div><div><div class="stat-label">মোট সেলস</div><div class="stat" id="profitTotalSales">৳ 0</div></div></div>
-      <div class="card stat-card" style="margin:0"><div class="stat-ic" style="background:#e7f8f0">📈</div><div><div class="stat-label">ডেলিভারি সম্পন্ন অর্ডারের আনুমানিক প্রফিট</div><div class="stat" id="netProfitAmount" style="color:var(--green)">৳ 0</div></div></div>
+      <div class="card stat-card" style="margin:0"><div class="stat-ic" style="background:#eef0ff">📦</div><div><div class="stat-label">ডেলিভারি সম্পন্ন অর্ডার</div><div class="stat" id="profitDeliveredCount">0</div></div></div>
+      <div class="card stat-card" style="margin:0"><div class="stat-ic" style="background:#eef0ff">💵</div><div><div class="stat-label">ডেলিভারি সম্পন্ন বিক্রি</div><div class="stat" id="profitTotalSales">৳ 0</div></div></div>
+      <div class="card stat-card" style="margin:0"><div class="stat-ic" style="background:#e7f8f0">📈</div><div><div class="stat-label">আনুমানিক লাভ</div><div class="stat" id="netProfitAmount" style="color:var(--green)">৳ 0</div></div></div>
     </div>
+    <p class="muted" style="margin-bottom:0">নোট: প্রকৃত লাভ পেতে পণ্যের ক্রয়মূল্য, প্যাকেজিং ও অন্যান্য খরচ যোগ করতে হবে। এখানে নির্বাচিত মার্জিন দিয়ে আনুমানিক হিসাব দেখানো হয়।</p>
   </div>
 </section>
 
@@ -1046,6 +1049,7 @@ listen('dhong_comments_pending', s => {
 });
 listen('dhong_courier', s => { courier = s.val() || {}; fillCourierForm(); });
 listen('dhong_settings', s => { settings = s.val() || {}; fillSettingsForm(); });
+  loadProductionD1Orders();
 }
 
 /* ---------- নতুন অর্ডার নোটিফিকেশন ---------- */
@@ -1233,10 +1237,20 @@ function render() {
   }).join('') || '<div class="empty">কোনো পণ্য নেই।</div>';
 }
 function renderProfit() {
+  if (!productionD1OrdersLoaded) {
+    $('profitReportStatus').textContent = 'Production D1 রিপোর্টের ডাটা এখনো লোড হয়নি।';
+    $('profitDeliveredCount').textContent = '—';
+    $('profitTotalSales').textContent = '—';
+    $('netProfitAmount').textContent = '—';
+    return;
+  }
   const m = Math.min(100, Math.max(0, Number($('profitMargin').value) || 0));
-  const deliveredRevenue = orders.filter(o => o.status === 'Delivered')
-    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+  const delivered = productionD1Orders.filter(o => String(o.status || '').toLowerCase() === 'delivered');
+  const deliveredRevenue = delivered.reduce((sum, o) => sum + Number(o.total || 0), 0);
+  $('profitDeliveredCount').textContent = delivered.length.toLocaleString('bn-BD');
+  $('profitTotalSales').textContent = money(deliveredRevenue);
   $('netProfitAmount').textContent = money(Math.round(deliveredRevenue * m / 100));
+  $('profitReportStatus').textContent = 'Production D1-এর পুরোনো ও নতুন অর্ডার মিলিয়ে Delivered অর্ডার থেকে হিসাব করা হয়েছে।';
 }
 $('profitMargin').addEventListener('input', render);
 $('statusFilter').innerHTML = '<option value="">সব স্ট্যাটাস</option>' + STATUSES.map(s => `<option>${s}</option>`).join('');
@@ -2100,6 +2114,7 @@ $('productForm').addEventListener('submit', async e => {
 // Secure Production D1 order desk — isolated from Firebase realtime orders.
 const PRODUCTION_D1_API = 'https://dhong-api.mdsizansarker579.workers.dev';
 let productionD1Orders = [];
+let productionD1OrdersLoaded = false;
 async function productionD1Request(path, options = {}) {
   const user = firebase.auth().currentUser;
   if (!user) throw new Error('প্রথমে Admin Panel-এ লগইন করুন।');
@@ -2155,16 +2170,30 @@ async function loadProductionD1Orders() {
   status.textContent = 'Production D1 থেকে অর্ডার লোড হচ্ছে...';
   button.disabled = true;
   try {
-    const params = new URLSearchParams({ limit: '100', page: '1' });
     const filter = $('productionD1OrderStatus').value;
     const search = $('productionD1OrderSearch').value.trim();
+    const params = new URLSearchParams({ limit: '100', page: '1' });
     if (filter) params.set('status', filter);
     if (search) params.set('q', search);
     const data = await productionD1Request('/api/admin/orders?' + params.toString());
-    productionD1Orders = Array.isArray(data.orders) ? data.orders : [];
+    const total = Number(data.total || (Array.isArray(data.orders) ? data.orders.length : 0));
+    const allOrders = Array.isArray(data.orders) ? data.orders.slice() : [];
+    const pages = Math.min(100, Math.ceil(total / 100));
+    for (let page = 2; page <= pages; page++) {
+      const nextParams = new URLSearchParams({ limit: '100', page: String(page) });
+      if (filter) nextParams.set('status', filter);
+      if (search) nextParams.set('q', search);
+      const next = await productionD1Request('/api/admin/orders?' + nextParams.toString());
+      if (Array.isArray(next.orders)) allOrders.push(...next.orders);
+    }
+    productionD1Orders = allOrders;
+    productionD1OrdersLoaded = true;
     renderProductionD1Orders();
-    status.textContent = 'Production D1-এ মোট ' + Number(data.total || 0) + 'টি অর্ডার • ' + productionD1Orders.length + 'টি দেখানো হচ্ছে।';
+    renderProfit();
+    status.textContent = 'Production D1-এ মোট ' + total + 'টি অর্ডার • ' + productionD1Orders.length + 'টি লোড হয়েছে।';
   } catch (error) {
+    productionD1OrdersLoaded = false;
+    renderProfit();
     status.textContent = error.message;
     toast('❌ ' + error.message, true, 6000);
   } finally { button.disabled = false; }
