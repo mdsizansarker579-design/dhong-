@@ -550,6 +550,20 @@ td{padding:13px 12px}
     <div class="table-wrap"><table><thead><tr><th>ID</th><th>কাস্টমার</th><th>ফোন</th><th>ঠিকানা</th><th>পণ্য</th><th>রেফ</th><th>মোট</th><th>স্ট্যাটাস</th><th>তারিখ</th><th></th></tr></thead>
     <tbody id="orderRows"></tbody></table></div>
   </div>
+  <div class="card" id="stagingD1OrdersCard">
+    <div class="toolbar" style="justify-content:space-between;align-items:center">
+      <div><h3 class="section-title" style="margin:0">🛡️ Staging D1 অর্ডার</h3><div class="muted">শুধু পরীক্ষামূলক ডেটা • Live Firebase অর্ডার থেকে আলাদা</div></div>
+      <button class="btn primary" id="stagingD1OrdersReload" type="button">🔄 রিফ্রেশ</button>
+    </div>
+    <div class="toolbar">
+      <input type="search" id="stagingD1OrderSearch" placeholder="নাম, ফোন বা অর্ডার ID খুঁজুন">
+      <select id="stagingD1OrderStatus">
+        <option value="">সব স্ট্যাটাস</option><option>WhatsApp Pending</option><option>Pending</option><option>Processing</option><option>Delivered</option><option>Cancelled</option>
+      </select>
+    </div>
+    <div id="stagingD1OrdersStatus" class="muted" style="margin:10px 0">লোড করতে রিফ্রেশ চাপুন।</div>
+    <div class="table-wrap"><table><thead><tr><th>অর্ডার ID</th><th>কাস্টমার</th><th>ফোন</th><th>পণ্য</th><th>মোট</th><th>স্ট্যাটাস</th><th>তারিখ</th></tr></thead><tbody id="stagingD1OrderRows"></tbody></table></div>
+  </div>
 </section>
 
 <!-- কাস্টমার -->
@@ -2081,6 +2095,59 @@ $('productForm').addEventListener('submit', async e => {
     resetProductForm();
   } catch (err) { console.error(err); fail(err); }
   finally { btn.disabled = false; btn.textContent = '💾 পণ্য সংরক্ষণ করুন'; }
+});
+
+
+// Staging D1 order desk — separate from live Firebase orders.
+let stagingD1Orders = [];
+const stagingD1StatusNames = {
+  'WhatsApp Pending':'WhatsApp Pending', Pending:'Pending', Processing:'Processing',
+  Delivered:'Delivered', Cancelled:'Cancelled'
+};
+function stagingD1OrderItems(o) {
+  try { const items=JSON.parse(o.items_json||'[]'); return Array.isArray(items)?items.map(x=>(x.title||x.product_id||'পণ্য')+' × '+Number(x.qty||1)).join(', '):'—'; }
+  catch { return '—'; }
+}
+function renderStagingD1Orders() {
+  const q=String($('stagingD1OrderSearch').value||'').trim().toLowerCase();
+  const status=$('stagingD1OrderStatus').value;
+  const rows=stagingD1Orders.filter(o=>(!status||o.status===status)&&(!q||[o.order_id,o.customer_name,o.phone].some(v=>String(v||'').toLowerCase().includes(q))));
+  $('stagingD1OrderRows').innerHTML=rows.map(o=>{
+    const options=['WhatsApp Pending','Pending','Processing','Delivered','Cancelled'].map(v=>'<option value="'+v+'" '+(o.status===v?'selected':'')+'>'+v+'</option>').join('');
+    return '<tr><td><b>'+esc(o.order_id)+'</b></td><td>'+esc(o.customer_name)+'</td><td>'+esc(o.phone)+'</td><td>'+esc(stagingD1OrderItems(o))+'</td><td>'+money(o.total)+'</td><td><select data-staging-d1-status="'+esc(o.order_id)+'" '+(['Delivered','Cancelled'].includes(o.status)?'disabled':'')+'>'+options+'</select></td><td>'+esc(o.created_at?new Date(o.created_at).toLocaleString('bn-BD'):'—')+'</td></tr>';
+  }).join('')||'<tr><td colspan="7">কোনো Staging D1 অর্ডার পাওয়া যায়নি।</td></tr>';
+}
+async function loadStagingD1Orders() {
+  const status=$('stagingD1OrdersStatus'); const button=$('stagingD1OrdersReload');
+  status.textContent='Staging D1 থেকে অর্ডার লোড হচ্ছে...'; button.disabled=true;
+  try {
+    const params=new URLSearchParams({limit:'100',page:'1'});
+    const filter=$('stagingD1OrderStatus').value;
+    const search=$('stagingD1OrderSearch').value.trim();
+    if(filter) params.set('status',filter);
+    if(search) params.set('q',search);
+    const data=await stagingD1Request('/api/admin/orders?'+params.toString());
+    stagingD1Orders=Array.isArray(data.orders)?data.orders:[];
+    renderStagingD1Orders();
+    status.textContent='Staging D1-এ মোট '+Number(data.total||0)+'টি অর্ডার • '+stagingD1Orders.length+'টি দেখানো হচ্ছে।';
+  } catch(error) { status.textContent=error.message; toast('❌ '+error.message,true,6000); }
+  finally { button.disabled=false; }
+}
+$('stagingD1OrdersReload').addEventListener('click',loadStagingD1Orders);
+$('stagingD1OrderSearch').addEventListener('input',renderStagingD1Orders);
+$('stagingD1OrderStatus').addEventListener('change',loadStagingD1Orders);
+$('stagingD1OrderRows').addEventListener('change',async e=>{
+  const select=e.target.closest('[data-staging-d1-status]'); if(!select)return;
+  const orderId=select.dataset.stagingD1Status; const previous=stagingD1Orders.find(o=>o.order_id===orderId);
+  if(!previous)return;
+  const next=select.value; if(next===previous.status)return;
+  select.disabled=true;
+  try {
+    const data=await stagingD1Request('/api/admin/orders/'+encodeURIComponent(orderId)+'/status',{method:'PATCH',body:{status:next}});
+    if(!data.ok)throw new Error('স্ট্যাটাস পরিবর্তন নিশ্চিত হয়নি।');
+    previous.status=next; toast('✅ Staging D1 অর্ডারের স্ট্যাটাস আপডেট হয়েছে।');
+    renderStagingD1Orders();
+  } catch(error) { toast('❌ '+error.message,true,6000); await loadStagingD1Orders(); }
 });
 
 window.dhongStartAdminPanel = function () {
