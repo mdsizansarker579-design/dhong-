@@ -303,12 +303,30 @@ async function handleAdminApi(request, env, url) {
     }
     const where = clauses.length ? " WHERE " + clauses.join(" AND ") : "";
     try {
-      const count = await env.DHONG.prepare("SELECT COUNT(*) AS total FROM dhong_orders_v2" + where).bind(...params).first();
+      const allOrdersSql =
+        "SELECT order_id, customer_name, phone, address, items_json, subtotal, discount, delivery_fee, total, status, created_at, 0 AS legacy FROM dhong_orders_v2 " +
+        "UNION ALL " +
+        "SELECT 'LEGACY-' || CAST(id AS TEXT) AS order_id, customer_name, phone, address, items_json, NULL AS subtotal, NULL AS discount, NULL AS delivery_fee, total, " +
+        "CASE LOWER(status) WHEN 'pending' THEN 'Pending' WHEN 'processing' THEN 'Processing' WHEN 'delivered' THEN 'Delivered' WHEN 'cancelled' THEN 'Cancelled' WHEN 'whatsapp pending' THEN 'WhatsApp Pending' ELSE 'Pending' END AS status, " +
+        "created_at, 1 AS legacy FROM orders";
+      const count = await env.DHONG.prepare("SELECT COUNT(*) AS total FROM (" + allOrdersSql + ") all_orders" + where).bind(...params).first();
       const result = await env.DHONG.prepare(
-        "SELECT order_id, customer_name, phone, address, items_json, subtotal, discount, delivery_fee, total, status, created_at FROM dhong_orders_v2" +
-        where + " ORDER BY created_at DESC, order_id DESC LIMIT ? OFFSET ?"
+        "SELECT * FROM (" + allOrdersSql + ") all_orders" + where +
+        " ORDER BY created_at DESC, order_id DESC LIMIT ? OFFSET ?"
       ).bind(...params, limit, offset).all();
-      return json({ ok: true, page, limit, total: Number(count?.total || 0), orders: result.results || [] });
+      const orders = (result.results || []).map(order => {
+        if (!Number(order.legacy)) return order;
+        let items = [];
+        try { items = JSON.parse(order.items_json || "[]"); } catch { items = []; }
+        const normalized = Array.isArray(items) ? items.map(item => ({
+          title: cleanText(item?.name || item?.title || "পণ্য", 180),
+          product_id: String(item?.id ?? item?.product_id ?? ""),
+          qty: Math.max(1, Number(item?.quantity ?? item?.qty) || 1),
+          unit_price: Number(item?.price) || 0
+        })) : [];
+        return { ...order, items_json: JSON.stringify(normalized), legacy: true };
+      });
+      return json({ ok: true, page, limit, total: Number(count?.total || 0), orders });
     } catch {
       return json({ error: "ADMIN_ORDERS_READ_FAILED" }, 500);
     }
@@ -322,7 +340,29 @@ async function handleAdminApi(request, env, url) {
     const nextStatus = cleanText(body?.status, 40);
     if (!ADMIN_STATUSES.has(nextStatus)) return json({ error: "INVALID_ORDER_STATUS" }, 400);
     const orderId = match[1];
+    const legacyMatch = orderId.match(/^LEGACY-(\d+)$/);
     try {
+      if (legacyMatch) {
+        const legacyId = Number(legacyMatch[1]);
+        if (!Number.isSafeInteger(legacyId) || legacyId < 1) return json({ error: "ORDER_NOT_FOUND" }, 404);
+        const existingLegacy = await env.DHONG.prepare("SELECT id, status FROM orders WHERE id = ?").bind(legacyId).first();
+        if (!existingLegacy) return json({ error: "ORDER_NOT_FOUND" }, 404);
+        const oldStatus = cleanText(existingLegacy.status, 40).toLowerCase();
+        const normalizedOld = oldStatus === "pending" ? "Pending" : oldStatus === "processing" ? "Processing" :
+          oldStatus === "delivered" ? "Delivered" : oldStatus === "cancelled" ? "Cancelled" :
+          oldStatus === "whatsapp pending" ? "WhatsApp Pending" : "Pending";
+        if (normalizedOld === nextStatus) return json({ ok: true, changed: false, order: { order_id: orderId, status: nextStatus } });
+        if (normalizedOld === "Cancelled" || normalizedOld === "Delivered") return json({ error: "FINAL_ORDER_STATUS_CANNOT_CHANGE" }, 409);
+        const now = new Date().toISOString();
+        const results = await env.DHONG.batch([
+          env.DHONG.prepare("UPDATE orders SET status = ? WHERE id = ? AND status = ?").bind(nextStatus.toLowerCase(), legacyId, existingLegacy.status),
+          env.DHONG.prepare(
+            "INSERT INTO dhong_admin_order_audit (order_id, admin_uid, old_status, new_status, changed_at) SELECT ?, ?, ?, ?, ? WHERE changes() > 0"
+          ).bind(orderId, admin.uid, normalizedOld, nextStatus, now)
+        ]);
+        if (!results[0]?.meta?.changes) return json({ error: "ORDER_STATUS_CONFLICT" }, 409);
+        return json({ ok: true, changed: true, order: { order_id: orderId, status: nextStatus, updated_at: now, legacy: true } });
+      }
       const existing = await env.DHONG.prepare("SELECT order_id, status FROM dhong_orders_v2 WHERE order_id = ?").bind(orderId).first();
       if (!existing) return json({ error: "ORDER_NOT_FOUND" }, 404);
       const now = new Date().toISOString();
