@@ -2183,11 +2183,11 @@ $('productionD1OrderRows').addEventListener('change', async event => {
   if (next === 'Cancelled') {
     const sourceLabel = previous.legacy === true ? 'পুরোনো (Legacy) অর্ডার' : 'নতুন D1 অর্ডার';
     const confirmed = window.confirm(
-      'আপনি কি এই অর্ডারটি Cancel করতে চান?\\n\\nঅর্ডার ID: ' + previous.order_id +
-      '\\nধরন: ' + sourceLabel +
-      '\\nকাস্টমার: ' + (previous.customer_name || '—') +
-      '\\nফোন: ' + (previous.phone || '—') +
-      '\\n\\nCancel করলে অর্ডারের স্টক/রিজার্ভেশন ফেরত যেতে পারে।'
+      'আপনি কি এই অর্ডারটি Cancel করতে চান?\n\nঅর্ডার ID: ' + previous.order_id +
+      '\nধরন: ' + sourceLabel +
+      '\nকাস্টমার: ' + (previous.customer_name || '—') +
+      '\nফোন: ' + (previous.phone || '—') +
+      '\n\nCancel করলে অর্ডারের স্টক/রিজার্ভেশন ফেরত যেতে পারে।'
     );
     if (!confirmed) {
       select.value = previous.status;
