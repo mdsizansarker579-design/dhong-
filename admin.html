@@ -2141,8 +2141,8 @@ function renderProductionD1Orders() {
       .map(v => '<option value="' + v + '" ' + (o.status === v ? 'selected' : '') + '>' + v + '</option>').join('');
     const finalStatus = ['Delivered','Cancelled'].includes(o.status);
     const orderType = o.legacy === true
-      ? '<span class="badge warn">পুরোনো অর্ডার</span>'
-      : '<span class="badge success">নতুন D1 অর্ডার</span>';
+      ? '<span style="display:inline-block;padding:4px 8px;border-radius:7px;background:#fff0d8;color:#8a4b00;font-weight:700;white-space:nowrap">পুরোনো অর্ডার</span>'
+      : '<span style="display:inline-block;padding:4px 8px;border-radius:7px;background:#e2f7e9;color:#176b37;font-weight:700;white-space:nowrap">নতুন D1 অর্ডার</span>';
     return '<tr><td><b>' + esc(o.order_id) + '</b></td><td>' + orderType + '</td><td>' + esc(o.customer_name) + '</td><td>' + esc(o.phone) +
       '</td><td>' + esc(productionD1Items(o)) + '</td><td>' + money(o.total) + '</td><td><select data-production-d1-status="' +
       esc(o.order_id) + '" ' + (finalStatus ? 'disabled' : '') + '>' + options + '</select></td><td>' +
