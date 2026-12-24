@@ -550,6 +550,20 @@ td{padding:13px 12px}
     <div class="table-wrap"><table><thead><tr><th>ID</th><th>কাস্টমার</th><th>ফোন</th><th>ঠিকানা</th><th>পণ্য</th><th>রেফ</th><th>মোট</th><th>স্ট্যাটাস</th><th>তারিখ</th><th></th></tr></thead>
     <tbody id="orderRows"></tbody></table></div>
   </div>
+  <div class="card" id="productionD1OrdersCard">
+    <div class="toolbar" style="justify-content:space-between;align-items:center">
+      <div><h3 class="section-title" style="margin:0">🔐 Secure D1 অর্ডার</h3><div class="muted">Cloudflare Production D1 • Firebase অর্ডার থেকে আলাদা</div></div>
+      <button class="btn primary" id="productionD1OrdersReload" type="button">🔄 রিফ্রেশ</button>
+    </div>
+    <div class="toolbar">
+      <input type="search" id="productionD1OrderSearch" placeholder="নাম, ফোন বা অর্ডার ID খুঁজুন">
+      <select id="productionD1OrderStatus">
+        <option value="">সব স্ট্যাটাস</option><option>WhatsApp Pending</option><option>Pending</option><option>Processing</option><option>Delivered</option><option>Cancelled</option>
+      </select>
+    </div>
+    <div id="productionD1OrdersStatus" class="muted" style="margin:10px 0">লোড করতে রিফ্রেশ চাপুন।</div>
+    <div class="table-wrap"><table><thead><tr><th>অর্ডার ID</th><th>কাস্টমার</th><th>ফোন</th><th>পণ্য</th><th>মোট</th><th>স্ট্যাটাস</th><th>তারিখ</th></tr></thead><tbody id="productionD1OrderRows"></tbody></table></div>
+  </div>
 </section>
 
 <!-- কাস্টমার -->
@@ -2081,6 +2095,101 @@ $('productForm').addEventListener('submit', async e => {
     resetProductForm();
   } catch (err) { console.error(err); fail(err); }
   finally { btn.disabled = false; btn.textContent = '💾 পণ্য সংরক্ষণ করুন'; }
+});
+
+// Secure Production D1 order desk — isolated from Firebase realtime orders.
+const PRODUCTION_D1_API = 'https://dhong-api.mdsizansarker579.workers.dev';
+let productionD1Orders = [];
+async function productionD1Request(path, options = {}) {
+  const user = firebase.auth().currentUser;
+  if (!user) throw new Error('প্রথমে Admin Panel-এ লগইন করুন।');
+  const token = await user.getIdToken();
+  const response = await fetch(PRODUCTION_D1_API + path, {
+    method: options.method || 'GET',
+    headers: { 'Authorization': 'Bearer ' + token, ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+    cache: 'no-store'
+  });
+  let data = {};
+  try { data = await response.json(); } catch {}
+  if (!response.ok) {
+    const messages = {
+      ADMIN_AUTH_REQUIRED: 'লগইন সেশন পাওয়া যায়নি। আবার লগইন করুন।',
+      INVALID_ADMIN_TOKEN: 'লগইন টোকেন মেয়াদোত্তীর্ণ। আবার লগইন করুন।',
+      ADMIN_FORBIDDEN: 'এই অ্যাকাউন্টের Production D1 অনুমতি নেই।',
+      FIREBASE_PROJECT_ID_NOT_CONFIGURED: 'Production API-তে Firebase Project ID সেট নেই।'
+    };
+    throw new Error(messages[data.error] || data.error || ('API error ' + response.status));
+  }
+  return data;
+}
+function productionD1Items(order) {
+  try {
+    const items = JSON.parse(order.items_json || '[]');
+    return Array.isArray(items) ? items.map(item => (item.title || item.product_id || 'পণ্য') + ' × ' + Number(item.qty || 1)).join(', ') : '—';
+  } catch { return '—'; }
+}
+function renderProductionD1Orders() {
+  const q = String($('productionD1OrderSearch').value || '').trim().toLowerCase();
+  const status = $('productionD1OrderStatus').value;
+  const rows = productionD1Orders.filter(o =>
+    (!status || o.status === status) &&
+    (!q || [o.order_id, o.customer_name, o.phone].some(v => String(v || '').toLowerCase().includes(q)))
+  );
+  $('productionD1OrderRows').innerHTML = rows.map(o => {
+    const options = ['WhatsApp Pending','Pending','Processing','Delivered','Cancelled']
+      .map(v => '<option value="' + v + '" ' + (o.status === v ? 'selected' : '') + '>' + v + '</option>').join('');
+    const finalStatus = ['Delivered','Cancelled'].includes(o.status);
+    return '<tr><td><b>' + esc(o.order_id) + '</b></td><td>' + esc(o.customer_name) + '</td><td>' + esc(o.phone) +
+      '</td><td>' + esc(productionD1Items(o)) + '</td><td>' + money(o.total) + '</td><td><select data-production-d1-status="' +
+      esc(o.order_id) + '" ' + (finalStatus ? 'disabled' : '') + '>' + options + '</select></td><td>' +
+      esc(o.created_at ? new Date(o.created_at).toLocaleString('bn-BD') : '—') + '</td></tr>';
+  }).join('') || '<tr><td colspan="7">Production D1-এ কোনো অর্ডার পাওয়া যায়নি।</td></tr>';
+}
+async function loadProductionD1Orders() {
+  const status = $('productionD1OrdersStatus');
+  const button = $('productionD1OrdersReload');
+  status.textContent = 'Production D1 থেকে অর্ডার লোড হচ্ছে...';
+  button.disabled = true;
+  try {
+    const params = new URLSearchParams({ limit: '100', page: '1' });
+    const filter = $('productionD1OrderStatus').value;
+    const search = $('productionD1OrderSearch').value.trim();
+    if (filter) params.set('status', filter);
+    if (search) params.set('q', search);
+    const data = await productionD1Request('/api/admin/orders?' + params.toString());
+    productionD1Orders = Array.isArray(data.orders) ? data.orders : [];
+    renderProductionD1Orders();
+    status.textContent = 'Production D1-এ মোট ' + Number(data.total || 0) + 'টি অর্ডার • ' + productionD1Orders.length + 'টি দেখানো হচ্ছে।';
+  } catch (error) {
+    status.textContent = error.message;
+    toast('❌ ' + error.message, true, 6000);
+  } finally { button.disabled = false; }
+}
+$('productionD1OrdersReload').addEventListener('click', loadProductionD1Orders);
+$('productionD1OrderSearch').addEventListener('input', renderProductionD1Orders);
+$('productionD1OrderStatus').addEventListener('change', loadProductionD1Orders);
+$('productionD1OrderRows').addEventListener('change', async event => {
+  const select = event.target.closest('[data-production-d1-status]');
+  if (!select) return;
+  const orderId = select.dataset.productionD1Status;
+  const previous = productionD1Orders.find(o => o.order_id === orderId);
+  if (!previous) return;
+  const next = select.value;
+  if (next === previous.status) return;
+  select.disabled = true;
+  try {
+    const data = await productionD1Request('/api/admin/orders/' + encodeURIComponent(orderId) + '/status', {
+      method: 'PATCH', body: { status: next }
+    });
+    if (!data.ok) throw new Error('স্ট্যাটাস পরিবর্তন নিশ্চিত হয়নি।');
+    previous.status = next;
+    toast('✅ Production D1 অর্ডারের স্ট্যাটাস আপডেট হয়েছে।');
+    renderProductionD1Orders();
+  } catch (error) {
+    toast('❌ ' + error.message, true, 6000);
+    await loadProductionD1Orders();
+  }
 });
 
 window.dhongStartAdminPanel = function () {
